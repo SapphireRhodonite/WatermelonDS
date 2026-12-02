@@ -1266,6 +1266,10 @@ class EmulatorViewModel @Inject constructor(
         uiLayoutProvider.updateFolds(folds)
     }
 
+    fun setAuxiliaryPanelAudioPreferred(preferred: Boolean) {
+        emulatorSession.setAuxiliaryPanelAudioPreferred(preferred)
+    }
+
     fun setConnectedDisplays(displays: LayoutDisplayPair) {
         uiLayoutProvider.updateDisplays(displays)
     }

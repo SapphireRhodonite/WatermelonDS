@@ -33,7 +33,6 @@ class ExternalPresentation(
     context: Activity,
     display: Display,
     private val frameRenderCoordinator: FrameRenderCoordinator,
-    private val usePanelActivity: Boolean,
     private var excludeTouchScreenFromSystemGestures: Boolean,
 ) : Presentation(context, display) {
     private val ownerContext = context
@@ -252,9 +251,6 @@ class ExternalPresentation(
 
     override fun onStart() {
         super.onStart()
-        if (usePanelActivity) {
-            panelSession = GamePanelActivity.open(ownerContext, display)
-        }
         layoutView.post {
             updateRendererScreenAreas()
         }

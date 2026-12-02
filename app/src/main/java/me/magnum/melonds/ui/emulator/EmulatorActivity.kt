@@ -562,6 +562,12 @@ open class EmulatorActivity : AppCompatActivity() {
         handler = Handler(mainLooper)
         externalDisplayMode = settingsRepository.getExternalDisplayMode()
         lifecycleOwnerProvider.setCurrentLifecycleOwner(this)
+        val launchDisplay = ContextCompat.getDisplayOrDefault(this)
+        viewModel.setAuxiliaryPanelAudioPreferred(
+            launchDisplay.displayId != Display.DEFAULT_DISPLAY &&
+                deviceLayoutDisplayMapper.mapDisplaysToLayoutDisplays(launchDisplay, null)
+                    .mainScreenDisplay.type == LayoutDisplay.Type.BUILT_IN,
+        )
         binding = ActivityEmulatorBinding.inflate(layoutInflater)
         supportRequestWindowFeature(Window.FEATURE_NO_TITLE)
         setContentView(binding.root)
@@ -1647,17 +1653,14 @@ open class EmulatorActivity : AppCompatActivity() {
         val displays = deviceLayoutDisplayMapper.mapDisplaysToLayoutDisplays(currentDisplay, secondaryDisplay)
         viewModel.setConnectedDisplays(displays)
 
-        val usePanelActivity = PhantomPlayer.current == null && currentDisplay.displayId == Display.DEFAULT_DISPLAY &&
-            displays.mainScreenDisplay.type == LayoutDisplay.Type.BUILT_IN &&
-            displays.secondaryScreenDisplay?.type == LayoutDisplay.Type.BUILT_IN
-        showExternalDisplay(secondaryDisplay.takeIf { PhantomPlayer.current == null || phantomPlayerResumed }, usePanelActivity)
+        showExternalDisplay(secondaryDisplay.takeIf { PhantomPlayer.current == null || phantomPlayerResumed })
         gameDisplayOwner?.let { owner ->
             val occupied = setOfNotNull(currentDisplay.displayId, presentation?.display?.displayId)
             ExternalInfoDisplayController.setGameDisplays(owner, occupied)
         }
     }
 
-    private fun showExternalDisplay(secondaryDisplay: Display?, usePanelActivity: Boolean = false) {
+    private fun showExternalDisplay(secondaryDisplay: Display?) {
         if (isClosingEmulator) {
             return
         }
@@ -1673,7 +1676,6 @@ open class EmulatorActivity : AppCompatActivity() {
                 context = this,
                 display = secondaryDisplay,
                 frameRenderCoordinator = frameRenderCoordinator,
-                usePanelActivity = usePanelActivity,
                 excludeTouchScreenFromSystemGestures = excludeTouchScreenFromSystemGestures,
             ).apply {
                 layoutView.apply {

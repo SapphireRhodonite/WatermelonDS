@@ -71,6 +71,7 @@ struct AudioSettings
     int audioLatency;
     int micSource;
     int micGain = 1;
+    bool preferOpenSlForLowLatency = false;
 };
 
 struct SdCardSettings

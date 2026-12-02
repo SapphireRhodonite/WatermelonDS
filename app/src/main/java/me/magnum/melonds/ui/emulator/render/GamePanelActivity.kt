@@ -13,11 +13,10 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import android.view.WindowManager
 import androidx.core.content.ContextCompat
 
 class GamePanelActivity : Activity() {
-    internal class Session(val displayId: Int, val gameTask: ActivityManager.AppTask, val content: View?) : Binder() {
+    internal class Session(val displayId: Int, val gameTask: ActivityManager.AppTask, val content: View) : Binder() {
         var active = true
             private set
         var panel: GamePanelActivity? = null
@@ -40,7 +39,7 @@ class GamePanelActivity : Activity() {
             )
         }
 
-        fun open(context: Activity, display: Display, content: View? = null): Session? {
+        fun open(context: Activity, display: Display, content: View): Session? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
                 !context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)) return null
             val manager = context.getSystemService(ActivityManager::class.java)
@@ -72,12 +71,8 @@ class GamePanelActivity : Activity() {
         session = owner
         owner.panel = this
         val content = owner.content
-        if (content == null) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
-        } else {
-            (content.parent as? ViewGroup)?.removeView(content)
-            setContentView(content)
-        }
+        (content.parent as? ViewGroup)?.removeView(content)
+        setContentView(content)
         WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
     }
 

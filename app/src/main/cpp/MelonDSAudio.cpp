@@ -39,6 +39,7 @@ bool audioOutputDesiredRunning = false;
 bool audioOutputProducerStarted = false;
 int audioOutputLatency = 1;
 int audioOutputVolume = 256;
+bool audioOutputPrefersOpenSl = false;
 std::mutex audioSettingsUpdateMutex;
 
 namespace MelonDSAndroid
@@ -134,6 +135,7 @@ namespace MelonDSAndroid
     std::shared_ptr<AudioOutputBundle> buildAudioOutputBundle(
         int requestedAudioLatency,
         int requestedVolume,
+        bool preferOpenSl,
         std::uint64_t generation,
         const std::shared_ptr<MelonInstance>& currentInstance
     )
@@ -186,7 +188,15 @@ namespace MelonDSAndroid
             )
         );
 
+        const bool useOpenSl = preferOpenSl && requestedAudioLatency == 0;
+        if (useOpenSl)
+            streamBuilder.setAudioApi(oboe::AudioApi::OpenSLES);
+
         oboe::Result result = streamBuilder.openStream(candidate->stream);
+        if (useOpenSl && result != oboe::Result::OK) {
+            streamBuilder.setAudioApi(oboe::AudioApi::Unspecified);
+            result = streamBuilder.openStream(candidate->stream);
+        }
         if (result != oboe::Result::OK || !candidate->stream) {
             Log(Error, "Failed to init audio stream");
             return nullptr;
@@ -401,13 +411,15 @@ namespace MelonDSAndroid
     void createAndPublishAudioOutputBundle(
         std::uint64_t generation,
         int requestedAudioLatency,
-        int requestedVolume
+        int requestedVolume,
+        bool preferOpenSl
     )
     {
         auto currentInstance = getAudioActiveInstanceSnapshot();
         auto candidate = buildAudioOutputBundle(
             requestedAudioLatency,
             requestedVolume,
+            preferOpenSl,
             generation,
             currentInstance
         );
@@ -465,7 +477,7 @@ namespace MelonDSAndroid
         getAudioOutputRunWorker().notify();
     }
 
-    void setupAudioOutputStream(int requestedAudioLatency, int requestedVolume)
+    void setupAudioOutputStream(int requestedAudioLatency, int requestedVolume, bool preferOpenSl)
     {
         std::shared_ptr<AudioOutputBundle> previousBundle;
         std::uint64_t generation;
@@ -477,6 +489,7 @@ namespace MelonDSAndroid
             audioOutputConfigured = true;
             audioOutputLatency = requestedAudioLatency;
             audioOutputVolume = requestedVolume;
+            audioOutputPrefersOpenSl = preferOpenSl;
             generation = ++audioOutputGeneration;
             previousBundle = std::move(audioOutputBundle);
         }
@@ -486,7 +499,8 @@ namespace MelonDSAndroid
         createAndPublishAudioOutputBundle(
             generation,
             requestedAudioLatency,
-            requestedVolume
+            requestedVolume,
+            preferOpenSl
         );
     }
 
@@ -510,6 +524,7 @@ namespace MelonDSAndroid
         std::uint64_t replacementGeneration;
         int requestedAudioLatency;
         int requestedVolume;
+        bool preferOpenSl;
         {
             std::lock_guard<std::mutex> stateLock(audioOutputStateMutex);
             if (audioOutputShuttingDown ||
@@ -525,12 +540,14 @@ namespace MelonDSAndroid
             replacementGeneration = ++audioOutputGeneration;
             requestedAudioLatency = audioOutputLatency;
             requestedVolume = audioOutputVolume;
+            preferOpenSl = audioOutputPrefersOpenSl;
         }
 
         createAndPublishAudioOutputBundle(
             replacementGeneration,
             requestedAudioLatency,
-            requestedVolume
+            requestedVolume,
+            preferOpenSl
         );
     }
 
@@ -773,10 +790,11 @@ namespace MelonDSAndroid
             std::lock_guard<std::mutex> stateLock(audioOutputStateMutex);
             audioOutputLatency = audioSettings.audioLatency;
             audioOutputVolume = audioSettings.volume;
+            audioOutputPrefersOpenSl = audioSettings.preferOpenSlForLowLatency;
         }
 
         if (audioSettings.soundEnabled)
-            setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume);
+            setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume, audioSettings.preferOpenSlForLowLatency);
 
         std::lock_guard<std::mutex> stateLock(micStateMutex);
         cleanupMicInputStream();
@@ -795,19 +813,22 @@ namespace MelonDSAndroid
         bool hasCurrentStream;
         int previousAudioLatency;
         int previousVolume;
+        bool previousPreferOpenSl;
         {
             std::lock_guard<std::mutex> stateLock(audioOutputStateMutex);
             hasCurrentStream = audioOutputBundle != nullptr;
             previousAudioLatency = audioOutputLatency;
             previousVolume = audioOutputVolume;
+            previousPreferOpenSl = audioOutputPrefersOpenSl;
         }
 
         if (audioSettings.soundEnabled && audioSettings.volume > 0) {
             if (!hasCurrentStream) {
-                setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume);
-            } else if (previousAudioLatency != audioSettings.audioLatency || previousVolume != audioSettings.volume) {
+                setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume, audioSettings.preferOpenSlForLowLatency);
+            } else if (previousAudioLatency != audioSettings.audioLatency || previousVolume != audioSettings.volume ||
+                       (audioSettings.audioLatency == 0 && previousPreferOpenSl != audioSettings.preferOpenSlForLowLatency)) {
                 // Recreate audio stream with new settings
-                setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume);
+                setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume, audioSettings.preferOpenSlForLowLatency);
             }
         } else {
 
@@ -836,6 +857,7 @@ namespace MelonDSAndroid
             std::lock_guard<std::mutex> stateLock(audioOutputStateMutex);
             audioOutputLatency = audioSettings.audioLatency;
             audioOutputVolume = audioSettings.volume;
+            audioOutputPrefersOpenSl = audioSettings.preferOpenSlForLowLatency;
         }
 
     }

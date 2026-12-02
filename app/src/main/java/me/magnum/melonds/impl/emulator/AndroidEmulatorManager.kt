@@ -812,6 +812,7 @@ class AndroidEmulatorManager(
         val configuration = source.copy(
             rendererConfiguration = MultiplayerSession.configureRenderer(originalConfiguration.rendererConfiguration),
             lowLatencyEnabled = originalConfiguration.lowLatencyEnabled && !MultiplayerSession.active,
+            preferOpenSlForLowLatency = emulatorSession.prefersAuxiliaryPanelAudio(),
         )
         if (configuration.micSource == MicSource.DEVICE) {
             if (!permissionHandler.checkPermission(android.Manifest.permission.RECORD_AUDIO)) {

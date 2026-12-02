@@ -9,6 +9,17 @@ import me.magnum.melonds.domain.model.retroachievements.GameAchievementData
 
 class EmulatorSession {
 
+    @Volatile
+    private var launchPrefersAuxiliaryAudio: Boolean? = null
+
+    fun setAuxiliaryPanelAudioPreferred(preferred: Boolean) {
+        if (launchPrefersAuxiliaryAudio == null) {
+            launchPrefersAuxiliaryAudio = preferred
+        }
+    }
+
+    fun prefersAuxiliaryPanelAudio(): Boolean = launchPrefersAuxiliaryAudio == true
+
     var isRetroAchievementsHardcoreModeEnabled = false
         private set
 
