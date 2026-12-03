@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -127,9 +128,9 @@ fun WatermelonLibraryHeader(
                         searchOpen = false
                         onSearchQueryChanged(null)
                     },
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = colors.text2, modifier = Modifier.size(22.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(androidx.appcompat.R.string.abc_action_bar_up_description), tint = colors.text2, modifier = Modifier.size(22.dp))
                 }
                 BasicTextField(
                     value = searchQuery,
@@ -160,9 +161,9 @@ fun WatermelonLibraryHeader(
                 }
                 IconButton(
                     onClick = { onSearchQueryChanged("") },
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = null, tint = colors.text2, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(androidx.appcompat.R.string.abc_searchview_description_clear), tint = colors.text2, modifier = Modifier.size(20.dp))
                 }
             }
         } else {
@@ -206,39 +207,40 @@ fun WatermelonLibraryHeader(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         MultiplayerHeaderButton(onOpenMultiplayer)
-                        Spacer(Modifier.width(4.dp))
-                        IconButton(onClick = { searchOpen = true; onSearchQueryChanged("") }, modifier = Modifier.size(42.dp)) {
-                            Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_search_roms), tint = colors.text2, modifier = Modifier.size(22.dp))
-                        }
-                        IconButton(onClick = onToggleViewMode, modifier = Modifier.size(42.dp)) {
-                            Icon(
-                                imageVector = if (viewMode == RomViewMode.GRID) Icons.Filled.ViewList else Icons.Filled.GridView,
-                                contentDescription = stringResource(R.string.rom_view_toggle),
-                                tint = colors.text2,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Box {
-                            IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(42.dp)) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = null, tint = colors.text2, modifier = Modifier.size(22.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { searchOpen = true; onSearchQueryChanged("") }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_search_roms), tint = colors.text2, modifier = Modifier.size(22.dp))
                             }
-                            DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
-                                DropdownMenuItem(onClick = { overflowOpen = false; onBootFirmwareDs() }) {
-                                    Text(stringResource(R.string.action_boot_firmware) + " · " + stringResource(R.string.console_ds))
+                            IconButton(onClick = onToggleViewMode, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    imageVector = if (viewMode == RomViewMode.GRID) Icons.Filled.ViewList else Icons.Filled.GridView,
+                                    contentDescription = stringResource(R.string.rom_view_toggle),
+                                    tint = colors.text2,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Box {
+                                IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(androidx.appcompat.R.string.abc_action_menu_overflow_description), tint = colors.text2, modifier = Modifier.size(22.dp))
                                 }
-                                DropdownMenuItem(onClick = { overflowOpen = false; onBootFirmwareDsi() }) {
-                                    Text(stringResource(R.string.action_boot_firmware) + " · " + stringResource(R.string.console_dsi))
-                                }
-                                DropdownMenuItem(onClick = { overflowOpen = false; onOpenDsiWareManager() }) {
-                                    Text(stringResource(R.string.dsiware_manager))
-                                }
-                                DropdownMenuItem(onClick = { overflowOpen = false; onRefresh() }) {
-                                    Text(stringResource(R.string.action_refresh_rom_list))
+                                DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
+                                    DropdownMenuItem(onClick = { overflowOpen = false; onBootFirmwareDs() }) {
+                                        Text(stringResource(R.string.action_boot_firmware) + " · " + stringResource(R.string.console_ds))
+                                    }
+                                    DropdownMenuItem(onClick = { overflowOpen = false; onBootFirmwareDsi() }) {
+                                        Text(stringResource(R.string.action_boot_firmware) + " · " + stringResource(R.string.console_dsi))
+                                    }
+                                    DropdownMenuItem(onClick = { overflowOpen = false; onOpenDsiWareManager() }) {
+                                        Text(stringResource(R.string.dsiware_manager))
+                                    }
+                                    DropdownMenuItem(onClick = { overflowOpen = false; onRefresh() }) {
+                                        Text(stringResource(R.string.action_refresh_rom_list))
+                                    }
                                 }
                             }
-                        }
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(42.dp)) {
-                            Icon(Icons.Filled.Tune, contentDescription = stringResource(R.string.settings), tint = colors.text2, modifier = Modifier.size(22.dp))
+                            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Filled.Tune, contentDescription = stringResource(R.string.settings), tint = colors.text2, modifier = Modifier.size(22.dp))
+                            }
                         }
                     }
                 }
@@ -251,16 +253,16 @@ fun WatermelonLibraryHeader(
 @Composable
 private fun MultiplayerHeaderButton(onClick: () -> Unit) {
     val colors = watermelon
-    val shape = RoundedCornerShape(21.dp)
+    val shape = RoundedCornerShape(24.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     Row(
         modifier = Modifier
-            .height(42.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(if (colors.isDark) colors.surface2 else colors.surface3)
             .let { if (isFocused) it.border(2.dp, colors.red, shape) else it }
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onClick)
             .padding(start = 6.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
