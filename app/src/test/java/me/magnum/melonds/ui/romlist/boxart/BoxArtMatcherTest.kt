@@ -26,6 +26,22 @@ class BoxArtMatcherTest {
     }
 
     @Test
+    fun languageAliasRequiresTheFullDigestOfTheMatchingEdition() {
+        val name = "Castlevania - Order of Ecclesia (USA)"
+        val exactName = "$name (En,Fr)"
+        val expected = index.findMatch(exactName, "YR9E", 0)
+        val aliases = index.languageAliases(name, "YR9E", 0)
+
+        assertNull(index.findMatch(name, "YR9E", 0))
+        assertEquals(requireNotNull(expected), index.verifyLanguageAlias(aliases, "f9ebf006a489b8c9391e8d1fd05ec6b9cef6fd7b"))
+        assertNull(index.verifyLanguageAlias(aliases, "b631b0dc679c1cf7face73a0074ef046376a7558"))
+        assertNull(index.verifyLanguageAlias(aliases, "b62e2d0cd63bdb16e32f2d4a1d0ac90a242c8481"))
+        assertEquals(emptyList<BoxArtMatcher.Entry>(), index.languageAliases(exactName, "YR9E", 0))
+        assertEquals(emptyList<BoxArtMatcher.Entry>(), index.languageAliases(name, "YR9P", 0))
+        assertEquals(emptyList<BoxArtMatcher.Entry>(), index.languageAliases("$name (Video)", "YR9E", 0))
+    }
+
+    @Test
     fun safeCodeAndRevisionLookupUsesCatalogMetadata() {
         val spanish = index.findMatch("Pokémon HeartGold Version", "IPKS", 0)
         assertEquals(url("Pokemon%20-%20Edicion%20Oro%20HeartGold%20%28Spain%29.png"), spanish?.url)

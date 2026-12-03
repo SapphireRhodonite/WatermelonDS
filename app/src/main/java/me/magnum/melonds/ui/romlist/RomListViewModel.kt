@@ -1,11 +1,13 @@
 package me.magnum.melonds.ui.romlist
 
+import me.magnum.melonds.ui.romlist.boxart.CoverVerificationUnavailable
 import me.magnum.melonds.ui.romlist.boxart.boxArtKey
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -17,7 +19,6 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,6 +69,7 @@ class RomListViewModel @Inject constructor(
     val romCoversEnabled = settingsRepository.observeRomCoverEnabled()
         .stateIn(viewModelScope, SharingStarted.Eagerly, settingsRepository.isRomCoverEnabled())
     private val boxArtRequestsInFlight = mutableSetOf<String>()
+    private val retryableBoxArtRequests = mutableSetOf<String>()
     private val boxArtSemaphore = kotlinx.coroutines.sync.Semaphore(4)
 
     suspend fun prepareRom(rom: Rom): Rom? {
@@ -78,17 +80,27 @@ class RomListViewModel @Inject constructor(
         if (!settingsRepository.isRomCoverEnabled()) return
         if (rom.config.iconSource != RomIconSource.DEFAULT) return
         val key = rom.boxArtKey()
-        if (_boxArtByRom.value.containsKey(key)) return
         synchronized(boxArtRequestsInFlight) {
+            if (key !in retryableBoxArtRequests && _boxArtByRom.value.containsKey(key)) return
             if (!boxArtRequestsInFlight.add(key)) return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val url = boxArtSemaphore.withPermit {
-                runCatching { boxArtRepository.getBoxArtUrl(rom) }.getOrNull()
-            }
-            _boxArtByRom.update { it + (key to (url ?: "")) }
-            synchronized(boxArtRequestsInFlight) {
-                boxArtRequestsInFlight.remove(key)
+            try {
+                val result = runCatching { boxArtRepository.getLibraryBoxArtUrl(rom, boxArtSemaphore) }
+                val error = result.exceptionOrNull()
+                if (error is CancellationException) throw error
+                synchronized(boxArtRequestsInFlight) {
+                    if (error is CoverVerificationUnavailable) {
+                        retryableBoxArtRequests.add(key)
+                    } else {
+                        retryableBoxArtRequests.remove(key)
+                    }
+                }
+                _boxArtByRom.update { it + (key to result.getOrNull().orEmpty()) }
+            } finally {
+                synchronized(boxArtRequestsInFlight) {
+                    boxArtRequestsInFlight.remove(key)
+                }
             }
         }
     }

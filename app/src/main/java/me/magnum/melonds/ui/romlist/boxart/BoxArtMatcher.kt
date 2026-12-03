@@ -19,6 +19,15 @@ internal class BoxArtMatcher private constructor(
         val cacheKeys: Map<String, String>,
     )
 
+    private val ndsLanguageAliases by lazy {
+        nds.variants.mapNotNull { (name, entry) ->
+            val code = entry.gameCode ?: return@mapNotNull null
+            if (code in nds.codes) return@mapNotNull null
+            val languages = languageSuffix.find(name) ?: return@mapNotNull null
+            (name.substring(0, languages.range.first) to code) to entry
+        }.groupBy({ it.first }, { it.second })
+    }
+
     fun findMatch(fileName: String, gameCode: String?, revision: Int?, romSha1: String? = null, isDsiWare: Boolean = false): Entry? {
         val index = if (isDsiWare) dsiWare else nds
         if (romSha1 != null) return index.digests[romSha1.lowercase()]
@@ -35,12 +44,25 @@ internal class BoxArtMatcher private constructor(
         return index.revisions["$gameCode:$revision"] ?: index.codes[gameCode]
     }
 
+    fun languageAliases(fileName: String, gameCode: String?, revision: Int?): List<Entry> {
+        if (gameCode == null) return emptyList()
+        val name = normalize(fileName)
+        if (name in nds.variants) return emptyList()
+        return ndsLanguageAliases[name to gameCode].orEmpty().filter {
+            it.revision == null || revision == null || it.revision == revision
+        }
+    }
+
+    fun verifyLanguageAlias(aliases: List<Entry>, sha1: String): Entry? =
+        nds.digests[sha1]?.takeIf { it in aliases }
+
     fun cacheKey(url: String): String? = nds.cacheKeys[url] ?: dsiWare.cacheKeys[url]
 
     companion object {
         private const val NDS_SOURCE = "libretro-thumbnails/Nintendo_-_Nintendo_DS"
         private const val DSI_SOURCE = "libretro-thumbnails/Nintendo_-_Nintendo_DSi"
         private val gitSha = Regex("[0-9a-f]{40}")
+        private val languageSuffix = Regex(""" \([A-Z][a-z](?:,[A-Z][a-z])+\)$""")
 
         private fun normalize(name: String): String = Normalizer.normalize(name, Normalizer.Form.NFC)
 
