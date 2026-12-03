@@ -1027,6 +1027,13 @@ private:
         faithfulNativeFrontiers {};
     u8 faithfulNativeFrontierCount = 0u;
     u64 faithfulNativeFrontierEpoch = 0u;
+    struct ReadyCapture
+    {
+        FaithfulCaptureTerminalKey key {};
+        u32 waiting = 0u;
+    };
+    std::array<ReadyCapture, 4> deferredCaptures {};
+    bool serveDeferredCapture = false;
     FaithfulCaptureTerminalKey capHighresRejectKey {};
     u32 capHighresRejectStreak = 0u;
     static constexpr u32 kFaithfulCaptureRejectFrontier = 4u;

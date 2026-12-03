@@ -1191,6 +1191,8 @@ void VulkanOutput::publishFaithfulCertifiedCaptureTerminals(
         gpu.InvalidateFaithfulCaptureLineage();
         faithfulCaptureLineageInvalidationPending = false;
         capHighresProductEpoch = 0u;
+        deferredCaptures = {};
+        serveDeferredCapture = false;
         for (u32 slot = 0u; slot < 4u; slot++)
         {
             capHighresProducto[slot] = {};
@@ -3736,6 +3738,8 @@ void VulkanOutput::destroyCapturaHighresLocked()
     capHighresOfsPar[0] = capHighresOfsPar[1] = 0u;
     capVetoIdentidadPar[0] = capVetoIdentidadPar[1] = false;
     capHighresProductEpoch = 0u;
+    deferredCaptures = {};
+    serveDeferredCapture = false;
     for (auto& plan : faithfulCapturePlans)
         plan.reset();
     faithfulPublishedCaptureTerminals.fill({});
@@ -4997,44 +5001,84 @@ bool VulkanOutput::dispatchFaithfulCompositor(Frame* frame, FrameResource& resou
             }
         }
 
-        const auto firstMissingNode = [&](const auto& dependencyOrder) {
-            for (const size_t index : dependencyOrder)
-            {
-                if (index >= capturePlan->nodes.size())
-                    continue;
-                const auto& metadata =
-                    capturePlan->nodes[index].product->Metadata;
-                const CaptureKeyLocal key{
-                    metadata.ProductEpoch, metadata.ProductId};
-                bool resident = false;
-                for (u32 slot = 0u; slot < 4u; slot++)
-                    resident = resident
-                        || slotContainsScheduledCapture(slot, key);
-                if (!resident)
-                    return index;
-            }
-            return static_cast<size_t>(-1);
+        const auto scheduled = [&](const CaptureKeyLocal& key) {
+            for (u32 slot = 0u; slot < 4u; slot++)
+                if (slotContainsScheduledCapture(slot, key))
+                    return true;
+            return false;
         };
 
-        size_t targetIndex = static_cast<size_t>(-1);
+        constexpr size_t none = static_cast<size_t>(-1);
+        size_t targetIndex = none;
         if (terminalSetResident && protectedKeys.size() <= 4u)
         {
-            const size_t visibleTargetIndex = firstMissingNode(
-                capturePlan->visibleDependencyOrder);
-            targetIndex = visibleTargetIndex;
-            if (targetIndex != static_cast<size_t>(-1)
-                && !captureSourceAvailable(capturePlan->nodes[targetIndex]))
+            std::array<ReadyCapture, 4> ready {};
+            size_t readyCount = 0u;
+            size_t firstMissing = none;
+            size_t fresh = none;
+            size_t waiting = none;
+            u32 longestWait = 0u;
+            for (const size_t index : capturePlan->visibleDependencyOrder)
             {
-                targetIndex = static_cast<size_t>(-1);
+                if (index >= capturePlan->nodes.size() || readyCount >= ready.size())
+                    continue;
+                const auto& node = capturePlan->nodes[index];
+                const auto& meta = node.product->Metadata;
+                const CaptureKeyLocal key{meta.ProductEpoch, meta.ProductId};
+                if (scheduled(key))
+                    continue;
+                if (firstMissing == none)
+                    firstMissing = index;
+                const auto parentReady = [&](const CaptureKeyLocal& parent) {
+                    return scheduled(parent)
+                        || std::find(node.nativeFrontiers.begin(),
+                               node.nativeFrontiers.end(), parent) != node.nativeFrontiers.end();
+                };
+                if (!std::all_of(node.highresParents.begin(), node.highresParents.end(), parentReady)
+                    || !captureSourceAvailable(node))
+                    continue;
+
+                u32 age = 0u;
+                for (const auto& deferred : deferredCaptures)
+                    if (deferred.key.epoch == key.epoch && deferred.key.id == key.id)
+                        age = deferred.waiting;
+                if (age == 0u && fresh == none)
+                    fresh = index;
+                if (age > longestWait)
+                {
+                    waiting = index;
+                    longestWait = age;
+                }
+                ready[readyCount++] = {{key.epoch, key.id}, age + 1u};
             }
-            if (targetIndex == static_cast<size_t>(-1)
-                && capturePlan->currentExact && capturePlan->current.valid())
+            const bool contested = waiting != none && fresh != none;
+            targetIndex = fresh == none || (contested && serveDeferredCapture)
+                ? waiting : fresh;
+            serveDeferredCapture = contested && targetIndex == fresh;
+            deferredCaptures = ready;
+            if (targetIndex != none)
             {
-                targetIndex = firstMissingNode(
-                    capturePlan->currentDependencyOrder);
+                const auto& meta = capturePlan->nodes[targetIndex].product->Metadata;
+                for (auto& deferred : deferredCaptures)
+                    if (deferred.key.epoch == meta.ProductEpoch && deferred.key.id == meta.ProductId)
+                        deferred = {};
             }
-            if (targetIndex == static_cast<size_t>(-1))
-                targetIndex = visibleTargetIndex;
+            if (targetIndex == none && capturePlan->currentExact && capturePlan->current.valid())
+            {
+                for (const size_t index : capturePlan->currentDependencyOrder)
+                {
+                    if (index >= capturePlan->nodes.size())
+                        continue;
+                    const auto& meta = capturePlan->nodes[index].product->Metadata;
+                    if (!scheduled({meta.ProductEpoch, meta.ProductId}))
+                    {
+                        targetIndex = index;
+                        break;
+                    }
+                }
+            }
+            if (targetIndex == none)
+                targetIndex = firstMissing;
         }
 
         if (targetIndex != static_cast<size_t>(-1)
