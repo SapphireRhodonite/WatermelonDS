@@ -140,7 +140,7 @@ To build the project you will need the Android SDK, NDK, CMake, a JDK 21 toolcha
 1.  Clone the project, including submodules with:
     
     `git clone --recurse-submodules https://github.com/SapphireRhodonite/WatermelonDS.git`
-2.  Install the Android SDK, NDK (`28.0.13004108`) and CMake
+2.  Install the Android SDK, NDK (`30.0.16248370`) and CMake (3.22.1). Use the pinned Oboe 1.11.0 submodule; no local Oboe patch is needed.
 3.  Install Rust with [rustup](https://rustup.rs/). If Android Studio does not inherit your shell `PATH`, set the
     `CARGO` and `RUSTUP` environment variables to the executable paths
 4.  Build with:
