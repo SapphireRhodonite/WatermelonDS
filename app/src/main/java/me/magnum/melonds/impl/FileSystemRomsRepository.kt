@@ -462,6 +462,7 @@ class FileSystemRomsRepository(
                 retroAchievementsHash = incomingRom.retroAchievementsHash,
                 cartridge = incomingRom.cartridge,
                 unsupportedReason = incomingRom.unsupportedReason,
+                unsupportedReasonKind = incomingRom.unsupportedReasonKind,
                 metadataPending = incomingRom.metadataPending,
                 metadataUserChanges = if (existingRom.metadataPending) {
                     existingRom.metadataUserChanges
@@ -549,6 +550,7 @@ class FileSystemRomsRepository(
                             restored.isFavorite
                         } else current.isFavorite,
                         unsupportedReason = loaded.unsupportedReason,
+                        unsupportedReasonKind = loaded.unsupportedReasonKind,
                         metadataPending = false,
                         metadataUserChanges = 0,
                     ).also { roms[rom.uri] = it }

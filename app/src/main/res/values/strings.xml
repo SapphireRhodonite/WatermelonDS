@@ -302,7 +302,7 @@
     <string name="rom_ndz_unsupported_base_patch">.ndz patch against a base ROM (.delta.ndz). Not supported yet.</string>
     <string name="rom_ndz_unsupported_pair">.ndz container with several ROMs. Not supported yet.</string>
     <string name="rom_ndz_unsupported_corrupt">Damaged or truncated .ndz file.</string>
-    <string name="rom_7z_memory_limit">7z dictionary of %1$d MB; this device can open up to %2$d MB. Recompress with a smaller dictionary or extract the ROM.</string>
+    <string name="rom_7z_memory_limit">This 7z needs about %1$d MB of memory, but the current limit is %2$d MB. Extract the .nds file or recompress using a smaller dictionary.</string>
     <string name="max_rom_cache_size">Max. ROM cache size</string>
     <string name="clear_extracted_rom_cache">Clear extracted ROM cache</string>
     <string name="cache_size">Cache size: %s</string>

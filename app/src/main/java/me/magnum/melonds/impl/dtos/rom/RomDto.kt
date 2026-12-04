@@ -4,6 +4,7 @@ import androidx.core.net.toUri
 import com.google.gson.annotations.SerializedName
 import me.magnum.melonds.domain.model.CartridgeId
 import me.magnum.melonds.domain.model.rom.Rom
+import me.magnum.melonds.domain.model.rom.UnsupportedReasonKind
 import java.util.Date
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -38,6 +39,8 @@ data class RomDto(
     val metadataUserChanges: Int = 0,
     @SerializedName("cartridge")
     val cartridge: CartridgeId? = null,
+    @SerializedName("unsupportedReasonKind")
+    val unsupportedReasonKind: String? = null,
 ) {
 
     companion object {
@@ -58,6 +61,10 @@ data class RomDto(
                 metadataPending = rom.metadataPending,
                 metadataUserChanges = rom.metadataUserChanges,
                 cartridge = rom.cartridge,
+                unsupportedReasonKind = when (rom.unsupportedReasonKind) {
+                    UnsupportedReasonKind.SEVEN_Z_MEMORY_LIMIT -> "seven_z_memory_limit"
+                    null -> null
+                },
             )
         }
     }
@@ -79,6 +86,10 @@ data class RomDto(
             metadataPending = metadataPending,
             metadataUserChanges = metadataUserChanges,
             cartridge = cartridge,
+            unsupportedReasonKind = when (unsupportedReasonKind) {
+                "seven_z_memory_limit" -> UnsupportedReasonKind.SEVEN_Z_MEMORY_LIMIT
+                else -> null
+            },
         )
     }
 }

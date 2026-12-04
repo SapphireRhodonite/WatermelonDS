@@ -27,6 +27,7 @@ data class Rom(
     val metadataPending: Boolean = false,
     val metadataUserChanges: Int = 0,
     val cartridge: CartridgeId? = null,
+    val unsupportedReasonKind: UnsupportedReasonKind? = null,
 ) {
     val isInstalledDsiWareShortcut: Boolean
         get() = installedDsiWareTitleId != null
@@ -43,4 +44,8 @@ data class Rom(
             return Uri.parse("$INSTALLED_DSIWARE_URI_SCHEME://00030004/$titleIdHex?profile=$profileId")
         }
     }
+}
+
+enum class UnsupportedReasonKind {
+    SEVEN_Z_MEMORY_LIMIT,
 }

@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import me.magnum.melonds.domain.model.RomScanningStatus
 import me.magnum.melonds.domain.model.rom.Rom
+import me.magnum.melonds.domain.model.rom.UnsupportedReasonKind
 import me.magnum.melonds.domain.repositories.SettingsRepository
 import me.magnum.melonds.impl.RomSaveFileManager
 import me.magnum.melonds.multiplayer.phantom.PhantomActivity
@@ -132,7 +133,15 @@ class RomListFragment : Fragment() {
                             onRomClick = { rom ->
                                 withPreparedRom(rom) { prepared ->
                                     if (prepared.unsupportedReason != null) {
-                                        Toast.makeText(requireContext(), prepared.unsupportedReason, Toast.LENGTH_LONG).show()
+                                        if (prepared.unsupportedReasonKind == UnsupportedReasonKind.SEVEN_Z_MEMORY_LIMIT) {
+                                            AlertDialog.Builder(requireContext())
+                                                .setTitle(R.string.error_load_rom)
+                                                .setMessage(prepared.unsupportedReason)
+                                                .setPositiveButton(R.string.ok, null)
+                                                .show()
+                                        } else {
+                                            Toast.makeText(requireContext(), prepared.unsupportedReason, Toast.LENGTH_LONG).show()
+                                        }
                                     } else {
                                         romListViewModel.setRomLastPlayedNow(prepared)
                                         romSelectedListener?.invoke(prepared)

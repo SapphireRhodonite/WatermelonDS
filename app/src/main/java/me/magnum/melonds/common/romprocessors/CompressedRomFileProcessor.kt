@@ -10,6 +10,7 @@ import me.magnum.melonds.domain.model.RomInfo
 import me.magnum.melonds.domain.model.RomMetadata
 import me.magnum.melonds.domain.model.SizeUnit
 import me.magnum.melonds.domain.model.rom.Rom
+import me.magnum.melonds.domain.model.rom.UnsupportedReasonKind
 import me.magnum.melonds.domain.model.rom.config.RomConfig
 import me.magnum.melonds.extensions.isBlank
 import me.magnum.melonds.extensions.nameWithoutExtension
@@ -79,6 +80,7 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
                     e.memoryNeededInKb / 1024,
                     e.memoryLimitInKb / 1024,
                 ),
+                unsupportedReasonKind = if (this is SevenZRomFileProcessor) UnsupportedReasonKind.SEVEN_Z_MEMORY_LIMIT else null,
             )
         } catch (e: Exception) {
             e.printStackTrace()

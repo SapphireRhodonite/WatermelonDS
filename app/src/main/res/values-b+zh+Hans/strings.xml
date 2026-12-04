@@ -1097,7 +1097,7 @@
     <string name="rom_ndz_unsupported_base_patch">此 .ndz 是基于原始 ROM 的补丁（.delta.ndz），目前尚不支持。</string>
     <string name="rom_ndz_unsupported_pair">此 .ndz 容器包含多个 ROM，目前尚不支持。</string>
     <string name="rom_ndz_unsupported_corrupt">.ndz 文件已损坏或不完整。</string>
-    <string name="rom_7z_memory_limit">7z 字典大小为 %1$d MB，此设备最多支持 %2$d MB。请使用较小的字典重新压缩，或解压 ROM。</string>
+    <string name="rom_7z_memory_limit">此 7z 需要约 %1$d MB 内存，当前限制为 %2$d MB。请解压 .nds 文件，或使用较小的字典重新压缩。</string>
     <string name="frameskip_mode">跳帧</string>
     <string name="frameskip_mode_summary">%s。仅适用于 Vulkan 渲染器。游戏在两个屏幕之间交替渲染 3D 画面时，实际显示帧率会更低。</string>
     <string name="frameskip_manual_value">跳过的帧数</string>
