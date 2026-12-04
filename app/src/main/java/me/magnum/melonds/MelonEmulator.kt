@@ -324,6 +324,8 @@ object MelonEmulator {
 
     external fun getVulkanRenderedInternalResolution(): Int
 
+    external fun isMicrophoneEnabled(): Boolean
+
     external fun setMicrophoneEnabled(enabled: Boolean)
 
     external fun updateEmulatorConfiguration(emulatorConfiguration: EmulatorConfiguration)

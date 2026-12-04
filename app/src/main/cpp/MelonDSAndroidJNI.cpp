@@ -3042,6 +3042,12 @@ Java_me_magnum_melonds_MelonEmulator_getVulkanRenderedInternalResolution(JNIEnv*
     return MelonDSAndroid::getVulkanRenderedInternalResolution();
 }
 
+JNIEXPORT jboolean JNICALL
+Java_me_magnum_melonds_MelonEmulator_isMicrophoneEnabled(JNIEnv*, jobject)
+{
+    return MelonDSAndroid::isMicrophoneEnabled() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL
 Java_me_magnum_melonds_MelonEmulator_setMicrophoneEnabled(JNIEnv* env, jobject thiz, jboolean enabled)
 {

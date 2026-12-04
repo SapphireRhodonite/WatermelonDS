@@ -1466,6 +1466,7 @@ class EmulatorViewModel @Inject constructor(
                     dispatchSessionUpdateActions(sessionUpdateActions)
                 }
                 completedNormally = true
+                _uiEvent.tryEmit(EmulatorUiEvent.MicrophoneConfigurationChanged)
             } finally {
                 val shouldResume =
                     settingsReconciliationsInFlight.decrementAndGet() == 0 &&
@@ -1727,6 +1728,7 @@ class EmulatorViewModel @Inject constructor(
         if (updateNativeConfiguration) {
             sessionCoroutineScope.launch {
                 emulatorManager.updateRomEmulatorConfiguration(updatedRom)
+                _uiEvent.tryEmit(EmulatorUiEvent.MicrophoneConfigurationChanged)
             }
         }
     }

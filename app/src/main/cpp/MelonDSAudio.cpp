@@ -88,7 +88,7 @@ namespace
     std::uint64_t micRunEpoch = 1;
     bool micSessionRunning = false;
     bool micRecoveryAttempted = false;
-    bool isMicInputEnabled = true;
+    bool isMicInputEnabled = false;
     bool isMicOn = false;
     int actualMicSource = 0;
     int micGain = 0;
@@ -680,10 +680,18 @@ namespace MelonDSAndroid
         }
     }
 
-    void setMicSource(int source)
+    void setMicSource(int source, bool newSession = false)
     {
         std::lock_guard<std::mutex> bufferLock(micBufferMutex);
+        if (newSession || actualMicSource != source)
+            isMicInputEnabled = source == 2;
         actualMicSource = source;
+    }
+
+    bool isMicrophoneEnabled()
+    {
+        std::lock_guard<std::mutex> bufferLock(micBufferMutex);
+        return isMicInputEnabled;
     }
 
     void userEnableMic()
@@ -691,7 +699,7 @@ namespace MelonDSAndroid
         std::lock_guard<std::mutex> stateLock(micStateMutex);
         {
             std::lock_guard<std::mutex> bufferLock(micBufferMutex);
-            isMicInputEnabled = true;
+            isMicInputEnabled = actualMicSource != 0;
         }
         startMicStreamIfAllowed();
     }
@@ -802,7 +810,7 @@ namespace MelonDSAndroid
         isMicOn = false;
         micRecoveryAttempted = false;
         micGain = audioSettings.micGain;
-        setMicSource(audioSettings.micSource);
+        setMicSource(audioSettings.micSource, true);
         if (actualMicSource == 2 && !setupMicInputStream())
             setMicSource(1);
     }

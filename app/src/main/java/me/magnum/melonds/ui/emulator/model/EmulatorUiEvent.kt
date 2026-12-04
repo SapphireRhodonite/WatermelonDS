@@ -28,6 +28,7 @@ sealed class EmulatorUiEvent {
     data object ShowAchievementList : EmulatorUiEvent()
     data object ShowPendingSubmissionsDialog : EmulatorUiEvent()
     data object CloseEmulator : EmulatorUiEvent()
+    data object MicrophoneConfigurationChanged : EmulatorUiEvent()
     data class ShowScreenGap(val current: ScreenGap) : EmulatorUiEvent()
     data object ShowDualScreenPresets : EmulatorUiEvent()
     data object ShowRendererDebugMenu : EmulatorUiEvent()

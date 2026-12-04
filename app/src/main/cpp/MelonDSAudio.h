@@ -10,6 +10,7 @@
 
 namespace MelonDSAndroid
 {
+    extern bool isMicrophoneEnabled();
     extern void userEnableMic();
     extern void userDisableMic();
     extern void enableMic();

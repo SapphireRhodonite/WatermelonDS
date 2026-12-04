@@ -300,8 +300,6 @@ open class EmulatorActivity : AppCompatActivity() {
         var fastForwardEnabled = false
             private set
         private var fastForwardHoldPressed = false
-        var microphoneEnabled = true
-            private set
 
         override fun onSoftInputTogglePressed() {
             binding.viewLayoutControls.toggleSoftInputVisibility()
@@ -339,10 +337,8 @@ open class EmulatorActivity : AppCompatActivity() {
         }
 
         override fun onMicrophonePressed() {
-            microphoneEnabled = !microphoneEnabled
-            binding.viewLayoutControls.setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, microphoneEnabled)
-            presentation?.layoutView?.setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, microphoneEnabled)
-            MelonEmulator.setMicrophoneEnabled(microphoneEnabled)
+            MelonEmulator.setMicrophoneEnabled(!MelonEmulator.isMicrophoneEnabled())
+            updateMicrophoneToggleState()
         }
 
         override fun onResetPressed() {
@@ -1143,6 +1139,7 @@ open class EmulatorActivity : AppCompatActivity() {
             lifecycle.repeatOnLifecycle(Lifecycle.State.CREATED) {
                 viewModel.uiEvent.collectLatest {
                     when (it) {
+                        EmulatorUiEvent.MicrophoneConfigurationChanged -> updateMicrophoneToggleState()
                         EmulatorUiEvent.CloseEmulator -> {
                             closeEmulatorActivity()
                         }
@@ -1299,6 +1296,7 @@ open class EmulatorActivity : AppCompatActivity() {
                             binding.progressLoading.isGone = true
                             binding.textLoadingDetail.isGone = true
                             binding.viewLayoutControls.isVisible = true
+                            updateMicrophoneToggleState()
                             scheduleStartupPresentationRefreshes()
                             if (
                                 lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -1688,7 +1686,7 @@ open class EmulatorActivity : AppCompatActivity() {
                     }
 
                     setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, frontendInputHandler.fastForwardEnabled)
-                    setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, frontendInputHandler.microphoneEnabled)
+                    setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, MelonEmulator.isMicrophoneEnabled())
                     setConnectedControllersState(connectedControllerManager.controllersState.value)
                 }
 
@@ -1873,6 +1871,12 @@ open class EmulatorActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateMicrophoneToggleState() {
+        val enabled = MelonEmulator.isMicrophoneEnabled()
+        binding.viewLayoutControls.setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, enabled)
+        presentation?.layoutView?.setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, enabled)
+    }
+
     private fun setupSoftInput(layoutConfiguration: RuntimeInputLayoutConfiguration?) {
         if (::nativeInputListener.isInitialized) nativeInputListener.releaseChordInputs()
         if (layoutConfiguration != null) {
@@ -1880,12 +1884,12 @@ open class EmulatorActivity : AppCompatActivity() {
             with(binding.viewLayoutControls) {
                 instantiateLayout(layoutConfiguration, LayoutTarget.MAIN_SCREEN)
                 setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, frontendInputHandler.fastForwardEnabled)
-                setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, frontendInputHandler.microphoneEnabled)
+                setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, MelonEmulator.isMicrophoneEnabled())
             }
             presentation?.apply {
                 updateLayout(layoutConfiguration)
                 layoutView.setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, frontendInputHandler.fastForwardEnabled)
-                layoutView.setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, frontendInputHandler.microphoneEnabled)
+                layoutView.setLayoutComponentToggleState(LayoutComponent.BUTTON_MICROPHONE_TOGGLE, MelonEmulator.isMicrophoneEnabled())
             }
 
             handler.post {
