@@ -1,0 +1,59 @@
+name: Bug report
+description: "Report a reproducible problem in WatermelonDS"
+body:
+  - type: input
+    id: app-version
+    attributes:
+      label: "App version"
+      description: "Version and build number, and whether it came from GitHub or Google Play."
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: "Device model"
+      description: "Brand and exact model. For two-device issues, list both."
+    validations:
+      required: true
+  - type: input
+    id: android-version
+    attributes:
+      label: "Android version"
+      description: "Include custom firmware and version if applicable."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+      description: "Number the steps. If relevant, indicate how often it happens."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected result"
+      description: "What should happen?"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual result"
+      description: "What happens instead? Include the exact error if you saw one."
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: "Game and settings"
+      description: "If relevant, include the game title and region, renderer and resolution, launcher, or screen configuration. For multiplayer, note host and guest, connection type, and where the problem starts."
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Screenshots or logs"
+      description: "If useful, attach screenshots, a short video or a redacted diagnostic log. Remove account details, tokens and personal paths. Do not upload game files, BIOS or firmware."
+    validations:
+      required: false

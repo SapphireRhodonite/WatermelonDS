@@ -1,0 +1,24 @@
+name: Feature request
+description: "Suggest an improvement for WatermelonDS"
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What would this help you do?"
+      description: "Describe the limitation and the situation where you encounter it."
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: "What would you like to see?"
+      description: "Describe the behavior you want and an example of how it would help."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "Additional context"
+      description: "If useful, include your device, app version, or an example. Do not attach private information."
+    validations:
+      required: false
