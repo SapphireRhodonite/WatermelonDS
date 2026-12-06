@@ -2,6 +2,8 @@ package me.magnum.melonds.multiplayer
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -15,12 +17,15 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.magnum.melonds.R
+import me.magnum.melonds.multiplayer.LobbyRomDiagnostics.Event
 import me.magnum.melonds.domain.model.ConfigurationDirResult
 import me.magnum.melonds.domain.model.RomInfo
 import me.magnum.melonds.domain.model.rom.Rom
@@ -30,6 +35,7 @@ import me.magnum.melonds.domain.repositories.SettingsRepository
 import me.magnum.melonds.domain.services.ConfigurationDirectoryVerifier
 import me.magnum.melonds.domain.model.rom.config.RomIconSource
 import me.magnum.melonds.ui.romlist.boxart.BoxArtRepository
+import me.magnum.melonds.utils.PackageManagerCompat
 import org.json.JSONObject
 import javax.inject.Inject
 
@@ -42,6 +48,13 @@ class MultiplayerViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val boxArtRepository: BoxArtRepository,
 ) : ViewModel() {
+
+    internal data class GuestRoomKey(val code: String, val game: MultiplayerRoom.Game)
+    internal class GuestRomRoom(val key: GuestRoomKey) {
+        val starts = LobbyRomStarts()
+    }
+
+    internal data class GuestRomPick(val room: GuestRomRoom, val rom: Rom, val header: RomInfo, val kind: LobbyRomChoice)
 
     data class Nearby(
         val key: String,
@@ -115,6 +128,212 @@ class MultiplayerViewModel @Inject constructor(
             val url = runCatching { boxArtRepository.getBoxArtUrl(rom) }.getOrNull()
             mutableCovers.update { it + (key to url.orEmpty()) }
         }
+    }
+
+    private val mutableGuestRoom = MutableStateFlow<GuestRomRoom?>(null)
+    private val mutableExact = MutableStateFlow<GuestRomPick?>(null)
+    private val mutableSelection = MutableStateFlow(LobbyRomSelection<GuestRomPick>())
+    private var pickJob: Job? = null
+    private var checkingLaunch = false
+    private var advertised: Boolean? = null
+    private val diagnostics by lazy {
+        val version = PackageManagerCompat.getPackageInfo(context.packageManager, context.packageName, 0).versionName
+        LobbyRomDiagnostics(settingsRepository::isAppLogFileEnabled, version.orEmpty()) { Log.i("LobbyRom", it) }
+    }
+
+    internal val guestRoom = mutableGuestRoom.asStateFlow()
+    internal val exactRom = mutableExact.asStateFlow()
+    internal val guestSelection = mutableSelection.asStateFlow()
+    internal var pendingLocalRom: Uri? = null
+    internal var pendingGuestLaunch: GuestRomPick? = null
+        private set
+
+    init {
+        viewModelScope.launch {
+            room.collect { state ->
+                val key = state.guestRomKey()
+                val previous = guestRoom.value
+                if (previous?.key == key) return@collect
+                val stillLinked = state?.linked == true && !state.closed
+                if (previous != null) {
+                    diagnostics.record(if (stillLinked) Event.ROOM_CHANGED else Event.DISCONNECTED, previous.key.game.code)
+                }
+                pickJob?.cancel()
+                advertised = null
+                mutableExact.value = null
+                mutableSelection.value = LobbyRomSelection()
+                val next = key?.let(::GuestRomRoom)
+                mutableGuestRoom.value = next
+                if (state?.role == MultiplayerRoom.Role.GUEST) shareGame(false)
+                if (next != null && previous == null) diagnostics.record(Event.CONNECTED, next.key.game.code)
+            }
+        }
+        viewModelScope.launch {
+            combine(guestRoom, roms) { session, _ -> session }.collectLatest { session ->
+                if (session == null) return@collectLatest
+                val exact = findExactGuestRom(session)
+                if (!isCurrent(session)) return@collectLatest
+                mutableExact.value = exact
+                advertiseExact(session)
+            }
+        }
+    }
+
+    private fun MultiplayerRoom.State?.guestRomKey(): GuestRoomKey? {
+        if (this?.role != MultiplayerRoom.Role.GUEST || !linked || closed) return null
+        val current = info ?: return null
+        if (current.play != MultiplayerRoom.Play.ROM) return null
+        return GuestRoomKey(current.code, current.game ?: return null)
+    }
+
+    internal fun isCurrent(session: GuestRomRoom): Boolean =
+        guestRoom.value === session && room.value.guestRomKey() == session.key
+
+    private suspend fun findExactGuestRom(session: GuestRomRoom): GuestRomPick? = withContext(Dispatchers.IO) {
+        val game = session.key.game
+        if (LobbyRomPolicy.codeForLog(game.code) == null) return@withContext null
+        val choices = roms.value
+        val candidates = choices.asSequence().filter { it.fileName == game.file } +
+            choices.asSequence().filter { it.fileName != game.file && it.cartridge?.gameCode == game.code } +
+            choices.asSequence().filter { it.fileName != game.file && it.cartridge == null }
+        candidates.firstNotNullOfOrNull { checkedPick(session, it, LobbyRomChoice.EXACT) }
+    }
+
+    private fun checkedPick(session: GuestRomRoom, rom: Rom, kind: LobbyRomChoice): GuestRomPick? {
+        val header = sourceInfo(rom, reportErrors = false) ?: return null
+        if (!LobbyRomPolicy.accepts(kind, session.key.game.code, header, rom.cartridge)) return null
+        return GuestRomPick(session, rom, header, kind)
+    }
+
+    private fun localLibraryRom(uri: Uri): Rom? {
+        val roots = settingsRepository.getRomSearchDirectories()
+        val rom = roms.value.firstOrNull { it.uri == uri } ?: return null
+        return rom.takeIf { candidate -> roots.any { candidate.uri.toString().startsWith("$it/document/") } }
+    }
+
+    internal fun chooseGuestRom(
+        session: GuestRomRoom,
+        uri: Uri,
+        kind: LobbyRomChoice,
+        onChecked: (GuestRomPick?) -> Unit,
+    ) {
+        if (!isCurrent(session) || pickJob?.isActive == true || pendingGuestLaunch != null || checkingLaunch) return
+        pickJob = viewModelScope.launch {
+            val pick = withContext(Dispatchers.IO) {
+                localLibraryRom(uri)?.let { checkedPick(session, it, kind) }
+            }
+            if (!isCurrent(session)) return@launch
+            if (pick == null) {
+                diagnostics.record(Event.FILE_UNAVAILABLE, session.key.game.code, kind)
+            } else {
+                mutableSelection.value = guestSelection.value.pick(pick, kind)
+                if (kind == LobbyRomChoice.COMPATIBLE) {
+                    diagnostics.record(Event.SELECTED, session.key.game.code, kind, pick.header)
+                    advertiseExact(session)
+                }
+            }
+            onChecked(pick)
+        }
+    }
+
+    internal fun confirmGuestRom(session: GuestRomRoom) {
+        val pick = guestSelection.value.awaitingConfirmation ?: return
+        if (pick.room !== session || !isCurrent(session)) return
+        mutableSelection.value = guestSelection.value.confirm()
+        diagnostics.record(Event.CONFIRMED, session.key.game.code, pick.kind, pick.header)
+        advertiseExact(session)
+    }
+
+    internal fun cancelGuestRom(session: GuestRomRoom, kind: LobbyRomChoice) {
+        if (!isCurrent(session)) return
+        discardGuestDraft()
+        diagnostics.record(Event.CANCELLED, session.key.game.code, kind)
+    }
+
+    internal fun discardGuestDraft() {
+        pickJob?.cancel()
+        mutableSelection.value = guestSelection.value.cancel()
+    }
+
+    internal fun useExactGuestRom(session: GuestRomRoom) {
+        if (!isCurrent(session)) return
+        mutableSelection.value = LobbyRomSelection()
+        advertiseExact(session)
+    }
+
+    private fun advertiseExact(session: GuestRomRoom) {
+        val exact = exactRom.value
+        val ready = exact?.room === session && guestSelection.value.chosen == null
+        if (advertised == ready) return
+        advertised = ready
+        shareGame(ready)
+        diagnostics.record(if (ready) Event.READY else Event.UNAVAILABLE, session.key.game.code,
+            exact?.kind, exact?.header)
+    }
+
+    internal suspend fun prepareGuestLaunch(
+        session: GuestRomRoom,
+        start: MultiplayerRoom.Info?,
+        blocked: () -> Boolean,
+    ): Rom? {
+        if (!isCurrent(session)) return null
+        val selection = guestSelection.value.chosen?.takeIf { it.room === session }
+        if (start != null) {
+            if (start.code != session.key.code || start.game != session.key.game ||
+                start.generation != room.value?.info?.generation) return null
+            if (!session.starts.shouldOpen(start.generation, selection?.kind ?: LobbyRomChoice.EXACT, blocked())) return null
+        } else if (blocked()) return null
+        if (pendingGuestLaunch != null || checkingLaunch) return null
+        checkingLaunch = true
+        try {
+            val pick = selection ?: exactRom.value?.takeIf { it.room === session } ?: findExactGuestRom(session)
+            val valid = pick?.let { recheckGuestPick(it) } ?: return null
+            if (!isCurrent(session) || blocked() || page.value != MultiplayerPage.LOBBY || guestSelection.value.chosen != selection) return null
+            pendingGuestLaunch = valid
+            return valid.rom
+        } finally {
+            checkingLaunch = false
+        }
+    }
+
+    private suspend fun recheckGuestPick(pick: GuestRomPick): GuestRomPick? {
+        val current = withContext(Dispatchers.IO) {
+            localLibraryRom(pick.rom.uri)?.let { checkedPick(pick.room, it, pick.kind) }
+        }
+        if (!isCurrent(pick.room)) return null
+        if (LobbyRomPolicy.sameHeader(pick.header, current?.header)) return current
+        diagnostics.record(Event.FILE_UNAVAILABLE, pick.room.key.game.code, pick.kind, pick.header)
+        if (guestSelection.value.chosen == pick) mutableSelection.value = LobbyRomSelection()
+        if (exactRom.value == pick) mutableExact.value = null
+        advertiseExact(pick.room)
+        mutableFailure.value = Failure.Message(R.string.mp_selection_changed)
+        return null
+    }
+
+    internal suspend fun finishGuestLaunch(pick: GuestRomPick, validated: Rom): Boolean {
+        if (pendingGuestLaunch !== pick || pick.rom.uri != validated.uri) return false
+        val current = recheckGuestPick(pick)
+        if (pendingGuestLaunch !== pick) return false
+        if (!isCurrent(pick.room) || page.value != MultiplayerPage.LOBBY) {
+            diagnostics.record(Event.ROOM_CHANGED, pick.room.key.game.code, pick.kind, pick.header)
+            pendingGuestLaunch = null
+            return false
+        }
+        if (current == null) {
+            pendingGuestLaunch = null
+            return false
+        }
+        return true
+    }
+
+    internal fun reportGuestLaunch(pick: GuestRomPick) {
+        diagnostics.record(Event.LAUNCH, pick.room.key.game.code, pick.kind, pick.header)
+    }
+
+    internal fun clearGuestLaunch(aborted: Boolean = false) {
+        val pick = pendingGuestLaunch ?: return
+        pendingGuestLaunch = null
+        if (aborted) diagnostics.record(Event.VALIDATION_ABORTED, pick.room.key.game.code, pick.kind, pick.header)
     }
 
     val directSupported: Boolean = MultiplayerDirectNetwork.supported(context)
@@ -268,7 +487,7 @@ class MultiplayerViewModel @Inject constructor(
             if (saved) {
                 val loaded = withContext(Dispatchers.IO) { MultiplayerProfile.load(context) }
                 mutableProfile.value = loaded
-                MultiplayerRoom.profile(loaded, false)
+                MultiplayerRoom.profile(loaded, advertised == true)
             }
             done(saved)
         }
@@ -305,12 +524,12 @@ class MultiplayerViewModel @Inject constructor(
             ?: candidates.firstOrNull { it.fileName != game.file && it.cartridge?.gameCode != game.code && sourceInfo(it)?.gameCode == game.code }
     }
 
-    private fun sourceInfo(rom: Rom): RomInfo? = try {
-        processors.getFileRomProcessorForFileName(rom.fileName)?.getSourceRomInfo(rom)
+    private fun sourceInfo(rom: Rom, reportErrors: Boolean = true): RomInfo? = try {
+        processors.getFileRomProcessorForFileName(rom.fileName)?.getSourceRomInfo(rom, reportErrors)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        android.util.Log.w("Multiplayer", "Could not read cartridge header", error)
+        if (reportErrors) Log.w("Multiplayer", "Could not read cartridge header", error)
         null
     }
 

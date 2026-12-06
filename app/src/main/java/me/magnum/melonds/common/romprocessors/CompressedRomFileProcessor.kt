@@ -116,12 +116,13 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
         }
     }
 
-    override fun getSourceRomInfo(rom: Rom): RomInfo? = try {
+    override fun getSourceRomInfo(rom: Rom, reportErrors: Boolean): RomInfo? = try {
         context.contentResolver.openInputStream(rom.uri)?.use { source ->
-            getNdsEntryStreamInFileStream(source)?.use { entry -> RomProcessor.getRomInfo(rom, entry) }
+            getNdsEntryStreamInFileStream(source, reportErrors)?.use { entry -> RomProcessor.getRomInfo(rom, entry) }
         }
     } catch (error: Exception) {
-        Log.w(TAG, "Could not read source cartridge header", error)
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        if (reportErrors) Log.w(TAG, "Could not read source cartridge header", error)
         null
     }
 
@@ -201,7 +202,7 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
     /**
      * Retrieves the [RomFileStream] that points to the ROM in the compressed file. May return null if a ROM entry was not found in the compressed archive.
      */
-    abstract fun getNdsEntryStreamInFileStream(fileStream: InputStream): RomFileStream?
+    abstract fun getNdsEntryStreamInFileStream(fileStream: InputStream, reportErrors: Boolean = true): RomFileStream?
 
     class RomFileStream(stream: InputStream, val romFileSize: SizeUnit) : FilterInputStream(stream)
 }

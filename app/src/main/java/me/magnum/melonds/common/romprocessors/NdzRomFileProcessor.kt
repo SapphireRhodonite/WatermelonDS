@@ -49,11 +49,14 @@ class NdzRomFileProcessor(private val context: Context, private val uriHandler: 
         }
     }
 
-    override fun getRomInfo(rom: Rom): RomInfo? {
+    override fun getRomInfo(rom: Rom): RomInfo? = getSourceRomInfo(rom)
+
+    override fun getSourceRomInfo(rom: Rom, reportErrors: Boolean): RomInfo? {
         return try {
             (open(rom.uri) as? Opened.Stream)?.stream?.use { RomProcessor.getRomInfo(rom, it) }
         } catch (e: Exception) {
-            e.printStackTrace()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (reportErrors) e.printStackTrace()
             null
         }
     }

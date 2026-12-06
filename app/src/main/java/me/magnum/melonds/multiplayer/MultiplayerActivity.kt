@@ -14,8 +14,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import me.magnum.melonds.domain.model.ConsoleType
 import me.magnum.melonds.domain.model.DSiProfile
 import me.magnum.melonds.domain.model.rom.Rom
@@ -31,6 +34,8 @@ class MultiplayerActivity : AppCompatActivity() {
     private val viewModel: MultiplayerViewModel by viewModels()
     private val externalInfo by lazy { ExternalInfoDisplayController(this) }
     private val pad = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    private var launchedGuest = false
+    private var processingGuestValidation = false
     private var permissionResult: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permissionResult?.invoke()
@@ -42,9 +47,35 @@ class MultiplayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         validator = EmulatorLaunchValidatorDelegate(this, object : EmulatorLaunchValidatorDelegate.Callback {
             override fun onRomValidated(rom: Rom) {
-                startActivity(EmulatorActivity.getRomEmulatorActivityIntent(this@MultiplayerActivity, rom))
+                val pick = viewModel.pendingGuestLaunch
+                if (pick == null) {
+                    if (rom.uri != viewModel.pendingLocalRom) return
+                    viewModel.pendingLocalRom = null
+                    startActivity(EmulatorActivity.getRomEmulatorActivityIntent(this@MultiplayerActivity, rom))
+                    return
+                }
+                if (processingGuestValidation || launchedGuest) return
+                processingGuestValidation = true
+                lifecycleScope.launch {
+                    try {
+                        if (viewModel.finishGuestLaunch(pick, rom)) {
+                            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                launchedGuest = true
+                                viewModel.reportGuestLaunch(pick)
+                                startActivity(EmulatorActivity.getRomEmulatorActivityIntent(this@MultiplayerActivity, rom))
+                            } else {
+                                viewModel.clearGuestLaunch(aborted = true)
+                            }
+                        }
+                    } finally {
+                        processingGuestValidation = false
+                    }
+                }
             }
-            override fun onValidationAborted() {}
+            override fun onValidationAborted() {
+                viewModel.pendingLocalRom = null
+                viewModel.clearGuestLaunch(aborted = true)
+            }
             override fun onFirmwareValidated(consoleType: ConsoleType, dsiProfile: DSiProfile?) {
                 startActivity(EmulatorActivity.getFirmwareEmulatorActivityIntent(this@MultiplayerActivity, consoleType, startMultiplayerSession = true))
             }
@@ -52,7 +83,16 @@ class MultiplayerActivity : AppCompatActivity() {
         val preferences = getSharedPreferences("watermelon_multiplayer", Context.MODE_PRIVATE)
         val actions = MultiplayerActions(
             exit = { finish() },
-            launchRom = { validator.validateRom(it) },
+            launchRom = { rom ->
+                val guest = viewModel.pendingGuestLaunch
+                if (guest == null) {
+                    viewModel.pendingLocalRom = rom.uri
+                    validator.validateRom(rom)
+                } else if (guest.rom === rom) {
+                    viewModel.pendingLocalRom = null
+                    validator.validateRom(rom)
+                }
+            },
             launchFirmware = { validator.validateFirmware(ConsoleType.DS) },
             openBiosSettings = {
                 startActivity(Intent(this, SettingsActivity::class.java)
@@ -74,6 +114,14 @@ class MultiplayerActivity : AppCompatActivity() {
             MelonTheme {
                 MultiplayerScreen(viewModel, pad, actions, intent.getStringExtra(EXTRA_JOIN))
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (launchedGuest) {
+            launchedGuest = false
+            viewModel.clearGuestLaunch()
         }
     }
 

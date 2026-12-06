@@ -59,11 +59,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,11 +75,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -129,7 +137,21 @@ fun MultiplayerLobby(
     val hostName = info?.host?.nickname ?: seats.firstOrNull { it.host }?.profile?.nickname ?: profile.nickname
     val duplicate = seats.any { !it.local && it.status != 4 && it.profile.nickname.equals(profile.nickname, ignoreCase = true) }
     var dialog by remember { mutableStateOf(LobbyDialog.NONE) }
-    var localRom by remember { mutableStateOf<Rom?>(null) }
+    var hostRom by remember(info?.game) { mutableStateOf<Rom?>(null) }
+    val guestRoom by viewModel.guestRoom.collectAsState()
+    val exact by viewModel.exactRom.collectAsState()
+    val choice by viewModel.guestSelection.collectAsState()
+    val activeGuestRoom = guestRoom?.takeIf { !closed && !interrupted && viewModel.isCurrent(it) }
+    val guestChoice = choice.chosen?.takeIf { it.room === activeGuestRoom }
+    val exactChoice = exact?.takeIf { it.room === activeGuestRoom }
+    val localRom = if (host || info?.play != MultiplayerRoom.Play.ROM) hostRom else (guestChoice ?: exactChoice)?.rom
+    val pokemon = LobbyRomPolicy.family(activeGuestRoom?.key?.game?.code)
+    var picker by remember(activeGuestRoom) { mutableStateOf<LobbyRomChoice?>(null) }
+    val staged = choice.awaitingConfirmation?.takeIf { it.room === activeGuestRoom }
+    var pickerError by remember(activeGuestRoom) { mutableStateOf(false) }
+    val choosing = picker != null || staged != null || dialog != LobbyDialog.NONE
+    val isBusy by rememberUpdatedState(busy)
+    val blockAutoOpen by rememberUpdatedState({ picker != null || dialog != LobbyDialog.NONE || isBusy })
     var toast by remember { mutableStateOf<LobbyToast?>(null) }
     var lastToast by remember { mutableStateOf<LobbyToast?>(null) }
     if (toast != null && toast != lastToast) lastToast = toast
@@ -139,9 +161,20 @@ fun MultiplayerLobby(
     val bodyScroll = rememberScrollState()
     val prioritizeNotice = compact && (interrupted || closed || duplicate)
 
-    LaunchedEffect(info?.game, roms) {
-        localRom = viewModel.find(info?.game)
-        if (!host) viewModel.shareGame(localRom != null)
+    LaunchedEffect(host, info?.play, info?.game, roms) {
+        if (host || info?.play == MultiplayerRoom.Play.DOWNLOAD) {
+            hostRom = viewModel.find(info?.game)
+            if (!host) viewModel.shareGame(hostRom != null)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.discardGuestDraft() }
+    }
+    fun closePicker(cancelled: Boolean) {
+        val kind = picker ?: return
+        if (cancelled) activeGuestRoom?.let { viewModel.cancelGuestRom(it, kind) }
+        picker = null
+        pickerError = false
     }
     LaunchedEffect(seats) {
         val previous = known.toMap()
@@ -170,8 +203,8 @@ fun MultiplayerLobby(
             toast = null
         }
     }
-    LaunchedEffect(dialog, prioritizeNotice) {
-        if (dialog == LobbyDialog.NONE) {
+    LaunchedEffect(choosing, prioritizeNotice, localRom != null, activeGuestRoom) {
+        if (!choosing) {
             withFrameNanos { }
             if (prioritizeNotice) {
                 bodyScroll.scrollTo(0)
@@ -196,7 +229,9 @@ fun MultiplayerLobby(
     fun openGuest(current: MultiplayerRoom.Info?) {
         when (current?.play) {
             MultiplayerRoom.Play.DOWNLOAD, MultiplayerRoom.Play.CHAT -> if (bios) actions.launchFirmware() else actions.openBiosSettings()
-            MultiplayerRoom.Play.ROM -> localRom?.let(actions.launchRom)
+            MultiplayerRoom.Play.ROM -> activeGuestRoom?.let { session ->
+                scope.launch { viewModel.prepareGuestLaunch(session, null) { blockAutoOpen() }?.let(actions.launchRom) }
+            }
             null -> if (bios) actions.launchFirmware()
         }
     }
@@ -208,15 +243,23 @@ fun MultiplayerLobby(
         openHost()
     }
 
-    LaunchedEffect(host) {
+    LaunchedEffect(host, lifecycleOwner) {
         if (!host) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                viewModel.starts.collect { openGuest(it) }
+                viewModel.starts.collect { start ->
+                    if (start.play == MultiplayerRoom.Play.ROM) {
+                        val session = viewModel.guestRoom.value ?: return@collect
+                        viewModel.prepareGuestLaunch(session, start) { blockAutoOpen() }?.let(actions.launchRom)
+                    } else {
+                        openGuest(start)
+                    }
+                }
             }
         }
     }
-    LaunchedEffect(pad, canStart, info) {
+    LaunchedEffect(pad, canStart, info, activeGuestRoom, bios) {
         pad.collect {
+            if (blockAutoOpen()) return@collect
             when (it) {
                 KeyEvent.KEYCODE_BUTTON_X -> if (host) onEdit()
                 KeyEvent.KEYCODE_BUTTON_Y -> if (host) dialog = LobbyDialog.DETAILS
@@ -225,12 +268,13 @@ fun MultiplayerLobby(
             }
         }
     }
-    BackHandler(enabled = dialog == LobbyDialog.NONE) { dialog = LobbyDialog.CLOSE }
+    BackHandler(enabled = !choosing) { dialog = LobbyDialog.CLOSE }
 
     val joiningApp = viewModel.joining.collectAsState().value?.app.orEmpty()
     val playerCount = stringResource(R.string.mp_players_of, connected, info?.maximum ?: 16)
+    val shortGuestLobby = activeGuestRoom != null && !compact && LocalConfiguration.current.screenHeightDp < 420
     Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalMultiplayerInteractive provides (dialog == LobbyDialog.NONE)) {
+        CompositionLocalProvider(LocalMultiplayerInteractive provides !choosing) {
         Column(Modifier.fillMaxSize()) {
             MultiplayerHeader(stringResource(R.string.mp_room_of, hostName), onBack = { dialog = LobbyDialog.CLOSE }, tags = {
                 Tag(stringResource(if (info?.direct == true || MultiplayerDirectNetwork.current != null) R.string.mp_tag_direct else R.string.mp_tag_wifi), TagKind.GOOD)
@@ -243,8 +287,8 @@ fun MultiplayerLobby(
             Column(
                 Modifier.weight(1f).fillMaxWidth()
                     .then(if (compact) Modifier.verticalScroll(bodyScroll) else Modifier)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 16.dp, vertical = if (shortGuestLobby) 2.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (shortGuestLobby) 4.dp else 10.dp),
             ) {
                 val notice = when {
                     interrupted -> stringResource(R.string.multiplayer_interrupted_message)
@@ -293,8 +337,11 @@ fun MultiplayerLobby(
                     }
                 }
                 val seatsModifier = if (compact) Modifier.heightIn(min = 172.dp) else Modifier.weight(1f)
-                SeatsPanel(seats, info?.maximum ?: 16, if (wide) 5 else 4, Modifier.fillMaxWidth().then(seatsModifier))
-                val gameCard: @Composable (Modifier) -> Unit = { modifier ->
+                SeatsPanel(
+                    seats, info?.maximum ?: 16, if (wide) 5 else 4, Modifier.fillMaxWidth().then(seatsModifier),
+                    fitPlayerLabels = activeGuestRoom != null,
+                )
+                val gameCard: @Composable (Modifier, (@Composable (Dp) -> Unit)?) -> Unit = { modifier, guestOptions ->
                     if (host) {
                         GameCard(
                             info = info,
@@ -316,6 +363,10 @@ fun MultiplayerLobby(
                             info.play == MultiplayerRoom.Play.CHAT -> stringResource(if (bios) R.string.mp_chat_guest else R.string.mp_bios_needed) to bios
                             info.play == MultiplayerRoom.Play.DOWNLOAD -> stringResource(if (bios) R.string.mp_download_guest else R.string.mp_bios_needed) to bios
                             info.game == null -> stringResource(R.string.mp_waiting_host, hostName) to false
+                            guestChoice?.kind == LobbyRomChoice.COMPATIBLE ->
+                                stringResource(R.string.mp_compatible_title) to false
+                            guestChoice?.kind == LobbyRomChoice.EXPERIMENTAL ->
+                                stringResource(R.string.mp_experimental_title) to false
                             localRom != null -> stringResource(R.string.mp_have_game, hostName) to true
                             else -> stringResource(R.string.mp_missing_game) to false
                         }
@@ -329,20 +380,44 @@ fun MultiplayerLobby(
                             rom = localRom,
                             subtitle = subtitle,
                             good = good,
-                            onClick = { if (openable) openGuest(info) else if (!bios) actions.openBiosSettings() },
+                            onClick = { if (openable) openGuest(info) else if (info?.play != MultiplayerRoom.Play.ROM && !bios) actions.openBiosSettings() },
                             modifier = modifier,
                             action = if (openable) stringResource(R.string.mp_open_now) else null,
-                            focus = primary,
+                            focus = primary.takeIf { openable || activeGuestRoom == null },
+                            localTitle = guestChoice?.rom?.let { it.config.customName ?: it.name },
+                            enabled = openable || info?.play != MultiplayerRoom.Play.ROM,
+                            guestOptions = guestOptions,
+                            hasCompatibleOption = pokemon != null,
                         )
                     }
                 }
-                if (compact) {
+                if (activeGuestRoom != null) {
+                    gameCard(Modifier.fillMaxWidth()) { width ->
+                        if (pokemon != null) {
+                            GameCardOption(
+                                modifier = Modifier.width(width),
+                                caption = stringResource(R.string.mp_compatible_short),
+                                label = stringResource(R.string.mp_choose_compatible),
+                                focus = primary.takeIf { localRom == null },
+                                onClick = { picker = LobbyRomChoice.COMPATIBLE },
+                            )
+                        }
+                        val other = stringResource(R.string.mp_other_games)
+                        GameCardOption(
+                            modifier = Modifier.width(width),
+                            caption = other,
+                            label = other,
+                            focus = primary.takeIf { localRom == null && pokemon == null },
+                            onClick = { picker = LobbyRomChoice.EXPERIMENTAL },
+                        )
+                    }
+                } else if (compact) {
                     if (host) CodeCard(info?.code.orEmpty(), Modifier.fillMaxWidth().heightIn(min = 74.dp)) { dialog = LobbyDialog.DETAILS }
-                    gameCard(Modifier.fillMaxWidth().heightIn(min = 74.dp))
+                    gameCard(Modifier.fillMaxWidth().heightIn(min = 74.dp), null)
                 } else {
                     Row(Modifier.height(74.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (host) CodeCard(info?.code.orEmpty(), Modifier.width(250.dp).fillMaxHeight()) { dialog = LobbyDialog.DETAILS }
-                        gameCard(Modifier.weight(1f).fillMaxHeight())
+                        gameCard(Modifier.weight(1f).fillMaxHeight(), null)
                     }
                 }
             }
@@ -408,6 +483,51 @@ fun MultiplayerLobby(
             LobbyDialog.DETAILS -> DetailsOverlay(info) { dialog = LobbyDialog.NONE }
             LobbyDialog.NONE -> Unit
         }
+        val mode = picker
+        val pending = staged
+        if (activeGuestRoom != null && mode != null) {
+            if (pending != null) {
+                ConfirmOverlay(
+                    title = stringResource(R.string.mp_try_game_title),
+                    body = (pending.rom.config.customName ?: pending.rom.name) + "\n" + stringResource(R.string.mp_try_game_warning),
+                    actions = listOf(
+                        stringResource(R.string.cancel) to { closePicker(true) },
+                        stringResource(R.string.mp_try_game) to {
+                            viewModel.confirmGuestRom(activeGuestRoom)
+                            closePicker(false)
+                        },
+                    ),
+                    onDismiss = { closePicker(true) },
+                )
+            } else {
+                val available = remember(roms, mode, pokemon, exactChoice) {
+                    if (mode == LobbyRomChoice.EXPERIMENTAL) roms
+                    else roms.filter {
+                        it.uri != exactChoice?.rom?.uri && pokemon != null &&
+                            LobbyRomPolicy.family(it.cartridge?.gameCode) == pokemon
+                    }
+                }
+                LobbyRomPicker(
+                    mode = mode,
+                    roms = available,
+                    selected = localRom,
+                    canReset = guestChoice != null && exactChoice != null,
+                    error = pickerError,
+                    onReset = {
+                        viewModel.useExactGuestRom(activeGuestRoom)
+                        closePicker(false)
+                    },
+                    onPick = { rom ->
+                        pickerError = false
+                        viewModel.chooseGuestRom(activeGuestRoom, rom.uri, mode) { checked ->
+                            if (checked == null) pickerError = true
+                            else if (mode == LobbyRomChoice.COMPATIBLE) closePicker(false)
+                        }
+                    },
+                    onDismiss = { closePicker(true) },
+                )
+            }
+        }
         if (busy) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = colors.red)
         }
@@ -429,6 +549,7 @@ private fun SeatsPanel(
     maximum: Int,
     columns: Int,
     modifier: Modifier,
+    fitPlayerLabels: Boolean,
 ) {
     val colors = watermelon
     val compact = LocalMultiplayerCompact.current
@@ -442,17 +563,27 @@ private fun SeatsPanel(
             }
         }
         val width = ((maxWidth - 16.dp) / columns).let { if (compact) it.coerceAtLeast(128.dp) else it }
-        val ring = if (maxHeight < 170.dp) 72.dp else 84.dp
+        val shortPanel = maxHeight < 170.dp
+        val compactAvatars = fitPlayerLabels && shortPanel
+        val ring = when {
+            compactAvatars -> (maxHeight - 56.dp).coerceIn(32.dp, 72.dp)
+            shortPanel -> 72.dp
+            else -> 84.dp
+        }
+        val seatSpacing = if (compactAvatars && maxHeight < 84.dp) 1.dp else 6.dp
         val free = seats.count { it.status != 4 } < maximum
-        LazyRow(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            items(seats, key = { it.key }) { seat -> SeatView(seat, ring, Modifier.width(width)) }
-            if (free) item { FreeSeat(ring, Modifier.width(width)) }
+        val roster = Modifier.fillMaxSize()
+            .then(if (compactAvatars) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .padding(horizontal = 8.dp)
+        LazyRow(roster, verticalAlignment = Alignment.CenterVertically) {
+            items(seats, key = { it.key }) { seat -> SeatView(seat, ring, seatSpacing, Modifier.width(width)) }
+            if (free) item { FreeSeat(ring, seatSpacing, Modifier.width(width)) }
         }
     }
 }
 
 @Composable
-private fun SeatView(seat: MultiplayerViewModel.Seat, ring: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+private fun SeatView(seat: MultiplayerViewModel.Seat, ring: Dp, spacing: Dp, modifier: Modifier) {
     val colors = watermelon
     val compact = LocalMultiplayerCompact.current
     val connecting = seat.status == 3
@@ -477,7 +608,7 @@ private fun SeatView(seat: MultiplayerViewModel.Seat, ring: androidx.compose.ui.
     Column(modifier.graphicsLayer {
         scaleX = pop.value
         scaleY = pop.value
-    }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(spacing)) {
         Box(
             Modifier.size(ring).drawBehind {
                 if (burst.value < 1f) drawCircle(colors.green.copy(alpha = 1f - burst.value), size.minDimension / 2 * (1f + burst.value * 0.6f),
@@ -501,11 +632,11 @@ private fun SeatView(seat: MultiplayerViewModel.Seat, ring: androidx.compose.ui.
 }
 
 @Composable
-private fun FreeSeat(ring: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+private fun FreeSeat(ring: Dp, spacing: Dp, modifier: Modifier) {
     val colors = watermelon
     val transition = rememberInfiniteTransition(label = "free")
     val breathe by transition.animateFloat(0.45f, 1f, infiniteRepeatable(tween(2400), RepeatMode.Reverse), label = "breathe")
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(spacing)) {
         Box(
             Modifier.size(ring).alpha(breathe).drawBehind {
                 val width = 3.dp.toPx()
@@ -565,11 +696,16 @@ private fun GameCard(
     modifier: Modifier,
     action: String? = null,
     focus: FocusRequester? = null,
+    localTitle: String? = null,
+    enabled: Boolean = true,
+    guestOptions: (@Composable (Dp) -> Unit)? = null,
+    hasCompatibleOption: Boolean = false,
 ) {
     val colors = watermelon
     val compact = LocalMultiplayerCompact.current
     val chat = info?.play == MultiplayerRoom.Play.CHAT
     val title = when {
+        localTitle != null -> localTitle
         chat -> stringResource(R.string.mp_play_chat)
         info?.game != null -> info.game.title
         else -> stringResource(R.string.mp_game_pick)
@@ -577,7 +713,18 @@ private fun GameCard(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(10.dp)
-    val interactive = LocalMultiplayerInteractive.current
+    val interactive = enabled && LocalMultiplayerInteractive.current
+    val openGame = Modifier
+        .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+        .focusProperties { canFocus = interactive }
+        .clickable(interactionSource = interaction, indication = null, enabled = interactive, onClick = onClick)
+    val tile = Modifier.clip(shape).background(tileColor(colors, focused, action != null))
+        .border(2.dp, if (focused || action != null) colors.red else Color.Transparent, shape)
+        .then(openGame)
+    if (guestOptions != null) {
+        GuestGameCard(modifier, tile, rom, title, subtitle, action, good, focused, hasCompatibleOption, guestOptions)
+        return
+    }
     val gameAction: @Composable () -> Unit = {
         if (action != null) {
             Row(
@@ -589,24 +736,123 @@ private fun GameCard(
             }
         }
     }
-    Row(
-        modifier.let { if (focus != null) it.focusRequester(focus) else it }.clip(shape).background(tileColor(colors, focused, action != null))
-            .border(2.dp, if (focused || action != null) colors.red else Color.Transparent, shape)
-            .focusProperties { canFocus = interactive }
-            .clickable(interactionSource = interaction, indication = null, enabled = interactive, onClick = onClick)
-            .padding(start = 8.dp, end = 10.dp, top = if (compact) 8.dp else 0.dp, bottom = if (compact) 8.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        GameArt(if (chat) null else rom, title, Modifier.size(64.dp, 57.dp).clip(RoundedCornerShape(6.dp)), initials = 18.sp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = colors.text, fontFamily = SpaceGrotesk, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                maxLines = if (compact) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
-            Mono((if (good) "✓ " else "") + subtitle.uppercase(), color = if (good) colors.goodText else colors.text2,
-                spacing = 0.5.sp, lines = if (compact) Int.MAX_VALUE else 1)
-            if (compact) gameAction()
+    Row(modifier.then(tile), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).padding(start = 8.dp, end = 10.dp, top = if (compact) 8.dp else 0.dp,
+                bottom = if (compact) 8.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GameArt(
+                if (chat) null else rom,
+                title,
+                Modifier.size(64.dp, 57.dp).clip(RoundedCornerShape(6.dp)),
+                initials = 18.sp,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = colors.text, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp, maxLines = if (compact) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis)
+                Mono((if (good) "✓ " else "") + subtitle.uppercase(), color = if (good) colors.goodText else colors.text2,
+                    spacing = 0.5.sp, lines = if (compact) Int.MAX_VALUE else 1)
+                if (compact) gameAction()
+            }
+            if (!compact) gameAction()
         }
-        if (!compact) gameAction()
+    }
+}
+
+@Composable
+private fun GuestGameCard(
+    modifier: Modifier,
+    tile: Modifier,
+    rom: Rom?,
+    title: String,
+    subtitle: String,
+    action: String?,
+    good: Boolean,
+    focused: Boolean,
+    hasCompatibleOption: Boolean,
+    options: @Composable (Dp) -> Unit,
+) {
+    val colors = watermelon
+    val fontScale = LocalConfiguration.current.fontScale
+    BoxWithConstraints(modifier.panel(colors).padding(4.dp)) {
+        val stack = hasCompatibleOption && maxWidth / fontScale < 580.dp
+        val buttonWidth = minOf(138.dp * fontScale, maxWidth * 0.44f)
+        val optionsWidth = if (hasCompatibleOption && !stack) buttonWidth * 2 + 4.dp else buttonWidth
+        val gameWidth = (maxWidth - optionsWidth - 4.dp) / fontScale
+        val inlineOpen = gameWidth >= 420.dp
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                Modifier.weight(1f).heightIn(min = if (stack) 100.dp else 66.dp).then(tile)
+                    .padding(start = 10.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.size(3.dp, 20.dp).clip(CircleShape).background(if (focused) colors.red else Color.Transparent))
+                if (gameWidth >= 294.dp) {
+                    GameArt(rom, title, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)), initials = 18.sp)
+                }
+                Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, color = colors.text, fontFamily = SpaceGrotesk, fontSize = 15.sp,
+                        lineHeight = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(subtitle, color = if (good) colors.goodText else colors.text2,
+                        fontSize = 12.sp, lineHeight = 15.sp)
+                    if (action != null && !inlineOpen) {
+                        Text(action, color = colors.red, fontFamily = SpaceGrotesk, fontSize = 14.sp,
+                            lineHeight = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (action != null && inlineOpen) {
+                    Text(action, Modifier.clip(RoundedCornerShape(20.dp)).background(colors.red)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                        color = Color.White, fontFamily = SpaceGrotesk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (stack) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { options(buttonWidth) }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { options(buttonWidth) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameCardOption(
+    modifier: Modifier,
+    caption: String,
+    label: String,
+    focus: FocusRequester?,
+    onClick: () -> Unit,
+) {
+    val colors = watermelon
+    val interactive = LocalMultiplayerInteractive.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier.heightIn(min = 48.dp)
+            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .clip(shape).background(tileColor(colors, focused, selected = false))
+            .border(if (focused) 2.dp else 1.dp, if (focused) colors.red else colors.line, shape)
+            .focusProperties { canFocus = interactive }
+            .clickable(interactionSource = interaction, indication = null, enabled = interactive,
+                onClickLabel = label, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+            }
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(caption, color = colors.text, fontFamily = SpaceGrotesk, fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold)
     }
 }
 

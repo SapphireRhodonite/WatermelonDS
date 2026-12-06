@@ -248,4 +248,23 @@
     <string name="mp_wfc_mode_unconfirmed">WFC · local mode unconfirmed</string>
     <string name="mp_mode_unconfirmed">Mode unconfirmed</string>
     <string name="mp_selection_changed">The selected cartridge changed. Choose a game from the list.</string>
+    <string name="mp_choose_compatible">Choose a compatible title</string>
+    <string name="mp_other_games">Other games…</string>
+    <string name="mp_compatible_short">Compatible</string>
+    <string name="mp_compatible_title">Compatible title</string>
+    <string name="mp_experimental_title">Experimental title</string>
+    <string name="mp_try_game_title">Try this game?</string>
+    <string name="mp_try_game_warning">This combination may not work. Check the game manuals for compatibility.</string>
+    <string name="mp_try_game">Try game</string>
+    <string name="mp_no_local_titles">No matching titles in your library.</string>
+    <string name="mp_use_exact_title">Use exact title</string>
+    <string name="mp_rom_edition">%1$s · Rev. %2$d</string>
+    <string name="mp_rom_region_english">English</string>
+    <string name="mp_rom_region_europe">Europe</string>
+    <string name="mp_rom_region_japanese">Japanese</string>
+    <string name="mp_rom_region_korean">Korean</string>
+    <string name="mp_rom_region_spanish">Spanish</string>
+    <string name="mp_rom_region_german">German</string>
+    <string name="mp_rom_region_french">French</string>
+    <string name="mp_rom_region_italian">Italian</string>
 </resources>

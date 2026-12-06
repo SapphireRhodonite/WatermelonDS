@@ -32,7 +32,7 @@ class SevenZRomFileProcessor(private val context: Context, uriHandler: UriHandle
         }
     }
 
-    override fun getNdsEntryStreamInFileStream(fileStream: InputStream): RomFileStream? {
+    override fun getNdsEntryStreamInFileStream(fileStream: InputStream, reportErrors: Boolean): RomFileStream? {
         if (fileStream !is FileInputStream) {
             return null
         }
@@ -47,7 +47,7 @@ class SevenZRomFileProcessor(private val context: Context, uriHandler: UriHandle
             maxHeapBytes = maxHeapBytes,
             usedHeapBytes = usedHeapBytes
         )
-        Log.i(TAG, "7z memory limit: ${maxMemoryLimitKb} KB (heap max ${maxHeapBytes / 1024} KB, used ${usedHeapBytes / 1024} KB)")
+        if (reportErrors) Log.i(TAG, "7z memory limit: ${maxMemoryLimitKb} KB (heap max ${maxHeapBytes / 1024} KB, used ${usedHeapBytes / 1024} KB)")
 
         val sevenZFile = SevenZFile.Builder()
             .setMaxMemoryLimitKb(maxMemoryLimitKb)
@@ -61,7 +61,7 @@ class SevenZRomFileProcessor(private val context: Context, uriHandler: UriHandle
         }
 
         return try {
-            val entryStream = SevenZEntryInputStream(sevenZFile.getInputStream(ndsEntry), sevenZFile)
+            val entryStream = SevenZEntryInputStream(sevenZFile.getInputStream(ndsEntry), sevenZFile, reportErrors)
             RomFileStream(entryStream, SizeUnit.Bytes(ndsEntry.size))
         } catch (e: Exception) {
             sevenZFile.close()
@@ -87,7 +87,7 @@ class SevenZRomFileProcessor(private val context: Context, uriHandler: UriHandle
         return null
     }
 
-    private class SevenZEntryInputStream(stream: InputStream, private val sevenZFile: SevenZFile) : FilterInputStream(stream) {
+    private class SevenZEntryInputStream(stream: InputStream, private val sevenZFile: SevenZFile, private val reportErrors: Boolean) : FilterInputStream(stream) {
         override fun close() {
             try {
                 super.close()
@@ -95,7 +95,7 @@ class SevenZRomFileProcessor(private val context: Context, uriHandler: UriHandle
                 try {
                     sevenZFile.close()
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to close 7z archive", e)
+                    if (reportErrors) Log.w(TAG, "Failed to close 7z archive", e)
                 }
             }
         }

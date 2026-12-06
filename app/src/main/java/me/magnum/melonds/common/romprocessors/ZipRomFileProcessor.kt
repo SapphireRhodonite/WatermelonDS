@@ -10,7 +10,7 @@ import java.util.zip.ZipInputStream
 
 class ZipRomFileProcessor(context: Context, uriHandler: UriHandler, ndsRomCache: NdsRomCache) : CompressedRomFileProcessor(context, uriHandler, ndsRomCache) {
 
-    override fun getNdsEntryStreamInFileStream(fileStream: InputStream): RomFileStream? {
+    override fun getNdsEntryStreamInFileStream(fileStream: InputStream, reportErrors: Boolean): RomFileStream? {
         val zipStream = ZipInputStream(fileStream)
         return getNdsEntryInZipStream(zipStream)?.let {
             // ZIP ROMs seem to require the stream to be buffered, otherwise data is not processed properly

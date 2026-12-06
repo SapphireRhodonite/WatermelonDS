@@ -17,6 +17,7 @@ data class RomInfo(
     val gameTitle: String,
     val gameName: String,
     val revision: Int,
+    val unitCode: Int = -1,
 ) {
     val cartridge: CartridgeId get() = CartridgeId(gameCode, revision)
 
