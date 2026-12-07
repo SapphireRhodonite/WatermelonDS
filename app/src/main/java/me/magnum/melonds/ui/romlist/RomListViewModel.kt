@@ -802,18 +802,17 @@ class RomListViewModel @Inject constructor(
     private data class RomWithParent(
         val rom: Rom,
         val parentDocId: String?,
-        // Pre-computed (NFD, ASCII-only, lowercase) name + filename for fast search.
         // Avoids re-normalizing 15k+ ROMs on every search keystroke.
         val searchKey: String,
     )
 
     companion object {
-        private val nonAsciiRegex = "[^\\p{ASCII}]".toRegex()
+        private val latinDiacriticsRegex = "(?<=\\p{IsLatin})\\p{M}+".toRegex()
 
         fun normalizeForSearch(input: String): String {
-            return Normalizer.normalize(input, Normalizer.Form.NFD)
-                .replace(nonAsciiRegex, "")
-                .lowercase()
+            val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
+                .replace(latinDiacriticsRegex, "")
+            return Normalizer.normalize(decomposed, Normalizer.Form.NFC).lowercase()
         }
     }
 
