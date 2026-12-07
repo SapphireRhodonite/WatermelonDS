@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
@@ -68,15 +69,24 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.magnum.melonds.R
@@ -167,81 +177,110 @@ fun WatermelonLibraryHeader(
                 }
             }
         } else {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                val intro = LocalBrandIntroTarget.current
-                Row(
-                    modifier = Modifier.heightIn(min = 56.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WatermelonMark(
-                        Modifier
-                            .onGloballyPositioned { intro?.bounds = it.boundsInRoot() }
-                            .alpha(if (intro == null) 1f else 0f),
-                        width = 38.dp,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = buildAnnotatedString {
-                            append("Watermelon")
-                            withStyle(SpanStyle(color = colors.green)) { append("DS") }
-                        },
-                        color = colors.text,
-                        fontFamily = SpaceGrotesk,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(
-                    modifier = Modifier.heightIn(min = 56.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.End,
-                        itemVerticalAlignment = Alignment.CenterVertically,
+            SubcomposeLayout(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp)) { constraints ->
+                val available = constraints.maxWidth
+                val natural = Constraints(maxWidth = Constraints.Infinity)
+                val withinWidth = Constraints(maxWidth = available)
+                val brand = subcompose("brand") {
+                    val intro = LocalBrandIntroTarget.current
+                    Row(
+                        modifier = Modifier.heightIn(min = 56.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MultiplayerHeaderButton(onOpenMultiplayer)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { searchOpen = true; onSearchQueryChanged("") }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_search_roms), tint = colors.text2, modifier = Modifier.size(22.dp))
+                        WatermelonMark(
+                            Modifier
+                                .onGloballyPositioned { intro?.bounds = it.boundsInRoot() }
+                                .alpha(if (intro == null) 1f else 0f),
+                            width = 38.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = buildAnnotatedString {
+                                append("Watermelon")
+                                withStyle(SpanStyle(color = colors.green)) { append("DS") }
+                            },
+                            color = colors.text,
+                            fontFamily = SpaceGrotesk,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }.single().measure(withinWidth)
+                val full = subcompose("multiplayer-full") {
+                    MultiplayerHeaderButton(onOpenMultiplayer)
+                }.single().measure(natural)
+                val actions = subcompose("actions") {
+                    FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { searchOpen = true; onSearchQueryChanged("") }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_search_roms), tint = colors.text2, modifier = Modifier.size(22.dp))
+                        }
+                        IconButton(onClick = onToggleViewMode, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = if (viewMode == RomViewMode.GRID) Icons.Filled.ViewList else Icons.Filled.GridView,
+                                contentDescription = stringResource(R.string.rom_view_toggle),
+                                tint = colors.text2,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(androidx.appcompat.R.string.abc_action_menu_overflow_description), tint = colors.text2, modifier = Modifier.size(22.dp))
                             }
-                            IconButton(onClick = onToggleViewMode, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    imageVector = if (viewMode == RomViewMode.GRID) Icons.Filled.ViewList else Icons.Filled.GridView,
-                                    contentDescription = stringResource(R.string.rom_view_toggle),
-                                    tint = colors.text2,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                            Box {
-                                IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(androidx.appcompat.R.string.abc_action_menu_overflow_description), tint = colors.text2, modifier = Modifier.size(22.dp))
+                            DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
+                                DropdownMenuItem(onClick = { overflowOpen = false; onBootFirmwareDs() }) {
+                                    Text(stringResource(R.string.action_boot_firmware) + " · " + stringResource(R.string.console_ds))
                                 }
-                                DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
-                                    DropdownMenuItem(onClick = { overflowOpen = false; onBootFirmwareDs() }) {
-                                        Text(stringResource(R.string.action_boot_firmware) + " · " + stringResource(R.string.console_ds))
-                                    }
-                                    DropdownMenuItem(onClick = { overflowOpen = false; onBootFirmwareDsi() }) {
-                                        Text(stringResource(R.string.action_boot_firmware) + " · " + stringResource(R.string.console_dsi))
-                                    }
-                                    DropdownMenuItem(onClick = { overflowOpen = false; onOpenDsiWareManager() }) {
-                                        Text(stringResource(R.string.dsiware_manager))
-                                    }
-                                    DropdownMenuItem(onClick = { overflowOpen = false; onRefresh() }) {
-                                        Text(stringResource(R.string.action_refresh_rom_list))
-                                    }
+                                DropdownMenuItem(onClick = { overflowOpen = false; onBootFirmwareDsi() }) {
+                                    Text(stringResource(R.string.action_boot_firmware) + " · " + stringResource(R.string.console_dsi))
                                 }
-                            }
-                            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Filled.Tune, contentDescription = stringResource(R.string.settings), tint = colors.text2, modifier = Modifier.size(22.dp))
+                                DropdownMenuItem(onClick = { overflowOpen = false; onOpenDsiWareManager() }) {
+                                    Text(stringResource(R.string.dsiware_manager))
+                                }
+                                DropdownMenuItem(onClick = { overflowOpen = false; onRefresh() }) {
+                                    Text(stringResource(R.string.action_refresh_rom_list))
+                                }
                             }
                         }
+                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Tune, contentDescription = stringResource(R.string.settings), tint = colors.text2, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }.single().measure(withinWidth)
+                val singleRow = brand.width + full.width + actions.width <= available
+                val fullFits = brand.width + full.width <= available
+                val groupFits = full.width + actions.width <= available && actions.height <= 48.dp.roundToPx()
+                val compact = if (!singleRow && !groupFits && !fullFits) {
+                    subcompose("multiplayer-compact") {
+                        MultiplayerCompactHeaderButton(onOpenMultiplayer)
+                    }.single().measure(withinWidth)
+                } else null
+                val button = compact ?: full
+                val firstRowFits = brand.width + button.width <= available
+                val secondRowFits = button.width + actions.width <= available
+                val firstHeight = if (firstRowFits && (singleRow || !groupFits)) maxOf(brand.height, button.height, 56.dp.roundToPx()) else maxOf(brand.height, 56.dp.roundToPx())
+                val secondHeight = if (singleRow) 0 else if (groupFits) maxOf(full.height, actions.height, 56.dp.roundToPx()) else if (firstRowFits) actions.height else if (secondRowFits) maxOf(button.height, actions.height) else button.height
+                val thirdHeight = if (!singleRow && !groupFits && !firstRowFits && !secondRowFits) actions.height else 0
+                val height = constraints.constrainHeight(firstHeight + secondHeight + thirdHeight)
+                layout(available, height) {
+                    brand.placeRelative(0, (firstHeight - brand.height) / 2)
+                    if (singleRow) {
+                        full.placeRelative(available - full.width - actions.width, (firstHeight - full.height) / 2)
+                        actions.placeRelative(available - actions.width, (firstHeight - actions.height) / 2)
+                    } else if (groupFits) {
+                        full.placeRelative(available - full.width - actions.width, firstHeight + (secondHeight - full.height) / 2)
+                        actions.placeRelative(available - actions.width, firstHeight + (secondHeight - actions.height) / 2)
+                    } else if (firstRowFits) {
+                        button.placeRelative(available - button.width, (firstHeight - button.height) / 2)
+                        actions.placeRelative(available - actions.width, firstHeight)
+                    } else if (secondRowFits) {
+                        button.placeRelative(0, firstHeight + (secondHeight - button.height) / 2)
+                        actions.placeRelative(available - actions.width, firstHeight + (secondHeight - actions.height) / 2)
+                    } else {
+                        button.placeRelative(0, firstHeight)
+                        actions.placeRelative(available - actions.width, firstHeight + secondHeight)
                     }
                 }
             }
@@ -256,8 +295,11 @@ private fun MultiplayerHeaderButton(onClick: () -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    val nearby by MultiplayerNearby.rooms.collectAsState()
+    val roomStatus = pluralStringResource(R.plurals.mp_rooms, nearby.size, nearby.size)
     Row(
         modifier = Modifier
+            .semantics { stateDescription = roomStatus; liveRegion = LiveRegionMode.Polite }
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(if (colors.isDark) colors.surface2 else colors.surface3)
@@ -266,7 +308,6 @@ private fun MultiplayerHeaderButton(onClick: () -> Unit) {
             .padding(start = 6.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val nearby by MultiplayerNearby.rooms.collectAsState()
         Box(
             modifier = Modifier
                 .height(24.dp)
@@ -291,6 +332,32 @@ private fun MultiplayerHeaderButton(onClick: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun MultiplayerCompactHeaderButton(onClick: () -> Unit) {
+    val colors = watermelon
+    val shape = RoundedCornerShape(24.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val nearby by MultiplayerNearby.rooms.collectAsState()
+    val label = stringResource(R.string.multiplayer_title)
+    val roomStatus = pluralStringResource(R.plurals.mp_rooms, nearby.size, nearby.size)
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(shape)
+            .background(if (colors.isDark) colors.surface2 else colors.surface3)
+            .let { if (isFocused) it.border(2.dp, colors.red, shape) else it }
+            .semantics { contentDescription = label; stateDescription = roomStatus; liveRegion = LiveRegionMode.Polite }
+            .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.People, contentDescription = null, tint = colors.text, modifier = Modifier.size(22.dp))
+        if (nearby.isNotEmpty()) {
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { Pulse() }
+        }
     }
 }
 
