@@ -882,6 +882,10 @@ class EmulatorViewModel @Inject constructor(
             confirmRetroArchShaderCompile(rom.config)
             val result = emulatorManager.loadRom(rom, cheats, saveDirectory)
             when (result) {
+                is RomLaunchResult.LaunchFailedArchive -> {
+                    disableRetroAchievementsRuntime(reason = "archive_load_failed")
+                    _emulatorState.value = EmulatorState.RomLoadError(result.reason)
+                }
                 is RomLaunchResult.LaunchFailedRomNotFound,
                 is RomLaunchResult.LaunchFailedRomNotSupported,
                 is RomLaunchResult.LaunchFailedSramProblem,
@@ -1662,10 +1666,10 @@ class EmulatorViewModel @Inject constructor(
     fun onCheatsChanged() {
         val rom = (_emulatorState.value as? EmulatorState.RunningRom)?.rom ?: return
 
-        getRomInfo(rom)?.let {
-            sessionCoroutineScope.launch {
-                val cheats = getRomEnabledCheats(it)
-                emulatorManager.updateCheats(cheats)
+        sessionCoroutineScope.launch {
+            val info = getRomInfo(rom) ?: return@launch
+            if ((_emulatorState.value as? EmulatorState.RunningRom)?.rom?.uri == rom.uri) {
+                emulatorManager.updateCheats(getRomEnabledCheats(info))
             }
         }
     }
@@ -2236,9 +2240,11 @@ class EmulatorViewModel @Inject constructor(
                     }
                     RomPauseMenuOption.CHEATS -> {
                         if (emulatorSession.areCheatsEnabled()) {
-                            (_emulatorState.value as? EmulatorState.RunningRom)?.let {
-                                getRomInfo(it.rom)?.let { romInfo ->
-                                    _uiEvent.tryEmit(EmulatorUiEvent.OpenScreen.CheatsScreen(romInfo))
+                            val rom = (_emulatorState.value as? EmulatorState.RunningRom)?.rom
+                            if (rom != null) sessionCoroutineScope.launch {
+                                val info = getRomInfo(rom) ?: return@launch
+                                if ((_emulatorState.value as? EmulatorState.RunningRom)?.rom?.uri == rom.uri) {
+                                    _uiEvent.tryEmit(EmulatorUiEvent.OpenScreen.CheatsScreen(info))
                                 }
                             }
                         } else {
@@ -3081,9 +3087,9 @@ class EmulatorViewModel @Inject constructor(
         return VideoRenderer.entries.firstOrNull { it.renderer == renderer }
     }
 
-    private fun getRomInfo(rom: Rom): RomInfo? {
+    private suspend fun getRomInfo(rom: Rom): RomInfo? = withContext(Dispatchers.IO) {
         val fileRomProcessor = romFileProcessorFactory.getFileRomProcessorForDocument(rom.uri)
-        return fileRomProcessor?.getRomInfo(rom)
+        fileRomProcessor?.getRomInfo(rom)
     }
 
     private suspend fun getRomSaveStateSlots(rom: Rom): List<SaveStateSlot> = withContext(Dispatchers.IO) {

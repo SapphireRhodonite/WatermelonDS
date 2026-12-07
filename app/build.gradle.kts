@@ -551,7 +551,38 @@ kotlin {
     }
 }
 
+val commonsCompressInput by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+val commonsCompressCompile by configurations.creating {
+    isCanBeConsumed = false
+    extendsFrom(commonsCompressInput)
+}
+val compileSevenZFile = tasks.register<JavaCompile>("compileSevenZFile") {
+    source(fileTree("third-party/commons-compress/src"))
+    classpath = commonsCompressCompile
+    destinationDirectory.set(layout.buildDirectory.dir("classes/sevenz"))
+    options.release.set(8)
+    javaCompiler.set(javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+val commonsCompressWithSevenZ = tasks.register<Jar>("commonsCompressWithSevenZ") {
+    archiveFileName.set("commons-compress-with-sevenz.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("generated/sevenz"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    from({ zipTree(commonsCompressInput.singleFile) }) {
+        exclude("org/apache/commons/compress/archivers/sevenz/SevenZFile*.class")
+    }
+    from(compileSevenZFile.flatMap { it.destinationDirectory })
+}
+
 dependencies {
+    add(commonsCompressInput.name, libs.commons.compress)
+    add(commonsCompressCompile.name, libs.xz)
+    add(commonsCompressCompile.name, "commons-io:commons-io:2.16.1")
+    add(commonsCompressCompile.name, "org.apache.commons:commons-lang3:3.16.0")
+
     val gitHubImplementation by configurations
 
     implementation(projects.masterswitch)
@@ -605,7 +636,10 @@ dependencies {
     implementation(libs.markwon)
     implementation(libs.markwon.imagepicasso)
     implementation(libs.markwon.linkify)
-    implementation(libs.commons.compress)
+    implementation(files(commonsCompressWithSevenZ.flatMap { it.archiveFile }))
+    implementation("commons-codec:commons-codec:1.17.1")
+    implementation("commons-io:commons-io:2.16.1")
+    implementation("org.apache.commons:commons-lang3:3.16.0")
     implementation(libs.xz)
 
     gitHubImplementation(libs.retrofit)

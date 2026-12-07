@@ -4,7 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import me.magnum.melonds.common.uridelegates.UriHandler
 import me.magnum.melonds.domain.model.RomInfo
 import me.magnum.melonds.domain.model.RomMetadata
@@ -15,23 +19,14 @@ import me.magnum.melonds.domain.model.rom.config.RomConfig
 import me.magnum.melonds.extensions.isBlank
 import me.magnum.melonds.extensions.nameWithoutExtension
 import me.magnum.melonds.impl.NdsRomCache
-import me.magnum.melonds.R
 import me.magnum.melonds.utils.RomProcessor
 import org.apache.commons.compress.MemoryLimitException
-import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlin.coroutines.suspendCoroutine
+import kotlin.coroutines.CoroutineContext
 
 abstract class CompressedRomFileProcessor(private val context: Context, private val uriHandler: UriHandler, private val ndsRomCache: NdsRomCache) : RomFileProcessor {
-
-    private sealed class RomExtractionException(message: String) : Exception(message)
-    private class CouldNotOpenCompressedFileException : RomExtractionException("Failed to open compressed file for extraction")
-    private class CouldNotFindNdsRomException : RomExtractionException("Failed to find an NDS ROM to extract")
-    private class CouldNotFindExtractedFileException : RomExtractionException("Failed to find extracted NDS ROM file")
 
     private companion object {
         const val TAG = "CompressedRomFileProcessor"
@@ -60,11 +55,11 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
                     }
                 }
             }
-        } catch (e: MemoryLimitException) {
-
+        } catch (e: IOException) {
+            val reason = e.archiveFailureReason(context) ?: return null
             val romDocument = uriHandler.getUriDocument(romUri)
             val fileName = romDocument?.name ?: romUri.toString()
-            Log.w(TAG, "7z memory limit exceeded: file=$fileName needed=${e.memoryNeededInKb} KB limit=${e.memoryLimitInKb} KB")
+            Log.w(TAG, "Archive rejected while reading metadata", e)
             Rom(
                 name = romDocument?.nameWithoutExtension ?: fileName,
                 developerName = "",
@@ -75,14 +70,11 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
                 lastPlayed = null,
                 isDsiWareTitle = false,
                 retroAchievementsHash = "",
-                unsupportedReason = context.getString(
-                    R.string.rom_7z_memory_limit,
-                    e.memoryNeededInKb / 1024,
-                    e.memoryLimitInKb / 1024,
-                ),
+                unsupportedReason = reason,
                 unsupportedReasonKind = if (this is SevenZRomFileProcessor) UnsupportedReasonKind.SEVEN_Z_MEMORY_LIMIT else null,
             )
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             e.printStackTrace()
             null
         }
@@ -90,13 +82,14 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
 
     override fun getRomIcon(rom: Rom): Bitmap? {
         return try {
-            getBestRomInputStream(rom)?.use {
+            withBestRomInputStream(rom) {
                 RomProcessor.getRomIcon(it)
             }
         } catch (e: MemoryLimitException) {
             Log.w(TAG, "7z memory limit exceeded (icon): file=${rom.fileName} needed=${e.memoryNeededInKb} KB limit=${e.memoryLimitInKb} KB")
             null
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             e.printStackTrace()
             null
         }
@@ -104,13 +97,14 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
 
     override fun getRomInfo(rom: Rom): RomInfo? {
         return try {
-            getBestRomInputStream(rom)?.use {
+            withBestRomInputStream(rom) {
                 RomProcessor.getRomInfo(rom, it)
             }
         } catch (e: MemoryLimitException) {
             Log.w(TAG, "7z memory limit exceeded (info): file=${rom.fileName} needed=${e.memoryNeededInKb} KB limit=${e.memoryLimitInKb} KB")
             null
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             e.printStackTrace()
             null
         }
@@ -126,17 +120,8 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
         null
     }
 
-    override suspend fun getRealRomUri(rom: Rom): Uri? {
-        val cachedRomUri = ndsRomCache.getCachedRomFile(rom, true)
-        return if (cachedRomUri != null) {
-            cachedRomUri
-        } else {
-            try {
-                extractRomFile(rom)
-            } catch (_: RomExtractionException) {
-                null
-            }
-        }
+    override suspend fun getRealRomUri(rom: Rom): Uri? = withContext(Dispatchers.IO) {
+        ndsRomCache.getCachedRomFile(rom, true) ?: extractRomFile(rom)
     }
 
     protected fun isSupportedRomFile(fileName: String): Boolean {
@@ -144,14 +129,10 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
         return SUPPORTED_ROM_EXTENSIONS.contains(extension)
     }
 
-    private fun getBestRomInputStream(rom: Rom): InputStream? {
-        val cachedRomUri = ndsRomCache.getCachedRomFile(rom)
-        return if (cachedRomUri != null) {
-            context.contentResolver.openInputStream(cachedRomUri)
-        } else {
-            context.contentResolver.openInputStream(rom.uri)?.let {
-                getNdsEntryStreamInFileStream(it)
-            }
+    private inline fun <T> withBestRomInputStream(rom: Rom, read: (InputStream) -> T): T? {
+        val cached = ndsRomCache.getCachedRomFile(rom)
+        return context.contentResolver.openInputStream(cached ?: rom.uri)?.use { source ->
+            if (cached == null) getNdsEntryStreamInFileStream(source)?.use(read) else read(source)
         }
     }
 
@@ -159,45 +140,30 @@ abstract class CompressedRomFileProcessor(private val context: Context, private 
         return RomProcessor.getRomMetadata(inputStream)
     }
 
-    private suspend fun extractRomFile(rom: Rom): Uri? = suspendCoroutine { continuation ->
-        context.contentResolver.openInputStream(rom.uri)?.use {
-            getNdsEntryStreamInFileStream(it)?.use { romFileStream ->
-                ndsRomCache.cacheRom(rom, object : NdsRomCache.RomExtractor {
-                    override fun getExtractedRomFileSize(): SizeUnit {
-                        return romFileStream.romFileSize
+    private suspend fun extractRomFile(rom: Rom): Uri? {
+        val scope = currentCoroutineContext()
+        return context.contentResolver.openInputStream(rom.uri)?.use { source ->
+            openExtractionStream(source, scope)?.use { stream ->
+                ndsRomCache.cacheRom(rom, stream.romFileSize.toBytes()) { output, limit ->
+                    val buffer = ByteArray(64 * 1024)
+                    var bytes = 0L
+                    while (true) {
+                        scope.ensureActive()
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) throw IOException("Archive stream did not advance")
+                        if (read > limit - bytes) throw ArchiveResourceException(ArchiveResourceException.Kind.CACHE_LIMIT)
+                        output.write(buffer, 0, read)
+                        bytes += read
                     }
-
-                    override fun saveRomFile(fileStream: FileOutputStream): Boolean {
-                        val buffer = ByteArray(8192)
-
-                        try {
-                            do {
-                                val read = romFileStream.read(buffer)
-                                if (read <= 0) {
-                                    break
-                                }
-
-                                fileStream.write(buffer, 0, read)
-                            } while (continuation.context.isActive)
-                        } catch (_: IOException) {
-                            return false
-                        }
-
-                        return continuation.context.isActive
-                    }
-                })
-
-                if (continuation.context.isActive) {
-                    val cachedRomUri = ndsRomCache.getCachedRomFile(rom)
-                    if (cachedRomUri == null) {
-                        continuation.resumeWithException(CouldNotFindExtractedFileException())
-                    } else {
-                        continuation.resume(cachedRomUri)
-                    }
+                    bytes
                 }
-            } ?: continuation.resumeWithException(CouldNotFindNdsRomException())
-        } ?: continuation.resumeWithException(CouldNotOpenCompressedFileException())
+            }
+        }
     }
+
+    protected open fun openExtractionStream(fileStream: InputStream, scope: CoroutineContext): RomFileStream? =
+        getNdsEntryStreamInFileStream(fileStream)
 
     /**
      * Retrieves the [RomFileStream] that points to the ROM in the compressed file. May return null if a ROM entry was not found in the compressed archive.

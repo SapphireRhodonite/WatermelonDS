@@ -2,6 +2,11 @@ package me.magnum.melonds.common.romprocessors
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
+import android.os.Process
+import android.os.StatFs
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.CoroutineContext
 import android.util.Log
 import androidx.core.content.getSystemService
 import me.magnum.melonds.common.uridelegates.UriHandler
@@ -32,7 +37,13 @@ class SevenZRomFileProcessor(private val context: Context, uriHandler: UriHandle
         }
     }
 
-    override fun getNdsEntryStreamInFileStream(fileStream: InputStream, reportErrors: Boolean): RomFileStream? {
+    override fun getNdsEntryStreamInFileStream(fileStream: InputStream, reportErrors: Boolean): RomFileStream? =
+        open(fileStream, reportErrors, null)
+
+    override fun openExtractionStream(fileStream: InputStream, scope: CoroutineContext): RomFileStream? =
+        open(fileStream, true, scope)
+
+    private fun open(fileStream: InputStream, reportErrors: Boolean, scope: CoroutineContext?): RomFileStream? {
         if (fileStream !is FileInputStream) {
             return null
         }
@@ -49,22 +60,52 @@ class SevenZRomFileProcessor(private val context: Context, uriHandler: UriHandle
         )
         if (reportErrors) Log.i(TAG, "7z memory limit: ${maxMemoryLimitKb} KB (heap max ${maxHeapBytes / 1024} KB, used ${usedHeapBytes / 1024} KB)")
 
-        val sevenZFile = SevenZFile.Builder()
+        val builder = SevenZFile.Builder()
             .setMaxMemoryLimitKb(maxMemoryLimitKb)
             .setSeekableByteChannel(fileStream.channel)
-            .get()
-
-        val ndsEntry = getNdsEntryInFile(sevenZFile)
-        if (ndsEntry == null) {
-            sevenZFile.close()
-            return null
+        if (Build.VERSION.SDK_INT >= 33 && Process.is64Bit() && Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a") {
+            builder.setPayloadLzma2Fallback { packed, packedSize, packedCrc, outputSize, dictionary, entry ->
+                val manager = context.getSystemService<ActivityManager>() ?: return@setPayloadLzma2Fallback null
+                try {
+                    NativeSevenZDecoder.load()
+                } catch (_: LinkageError) {
+                    return@setPayloadLzma2Fallback null
+                }
+                val total = ActivityManager.MemoryInfo().also(manager::getMemoryInfo).totalMem
+                val fallback = NativeSevenZDecoder(
+                    {
+                        val memory = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+                        if (memory.lowMemory) 0 else memory.availMem
+                    },
+                    {
+                        if (scope == null) Long.MAX_VALUE else {
+                            context.externalCacheDir?.let { StatFs(it.path).availableBytes } ?: 0
+                        }
+                    },
+                    total,
+                    320L * 1024 * 1024,
+                    { scope?.ensureActive(); false },
+                    reportErrors,
+                )
+                fallback.open(packed, packedSize, packedCrc, outputSize, dictionary, entry)
+            }
         }
+        val sevenZFile = builder.get()
 
         return try {
+            val ndsEntry = getNdsEntryInFile(sevenZFile)
+            if (ndsEntry == null) {
+                sevenZFile.close()
+                return null
+            }
             val entryStream = SevenZEntryInputStream(sevenZFile.getInputStream(ndsEntry), sevenZFile, reportErrors)
             RomFileStream(entryStream, SizeUnit.Bytes(ndsEntry.size))
         } catch (e: Exception) {
-            sevenZFile.close()
+            try {
+                sevenZFile.close()
+            } catch (close: Exception) {
+                e.addSuppressed(close)
+            }
             throw e
         }
     }

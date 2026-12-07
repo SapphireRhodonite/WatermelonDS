@@ -55,8 +55,10 @@ class RomsPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentTitl
             true
         }
         clearRomCachePreference.setOnPreferenceClickListener {
-            if (!viewModel.clearRomCache()) {
-                Toast.makeText(requireContext(), R.string.error_clear_rom_cache, Toast.LENGTH_LONG).show()
+            viewLifecycleOwner.lifecycleScope.launch {
+                if (!viewModel.clearRomCache()) {
+                    Toast.makeText(requireContext(), R.string.error_clear_rom_cache, Toast.LENGTH_LONG).show()
+                }
             }
             true
         }

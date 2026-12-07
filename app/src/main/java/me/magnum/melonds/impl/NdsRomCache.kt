@@ -2,140 +2,124 @@ package me.magnum.melonds.impl
 
 import android.content.Context
 import android.net.Uri
+import android.os.StatFs
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
-import me.magnum.melonds.domain.model.rom.Rom
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import me.magnum.melonds.common.romprocessors.ArchiveResourceException
 import me.magnum.melonds.domain.model.SizeUnit
+import me.magnum.melonds.domain.model.rom.Rom
 import me.magnum.melonds.domain.repositories.SettingsRepository
 import java.io.File
-import java.io.FileOutputStream
-import java.util.*
+import java.io.IOException
+import java.io.OutputStream
 
 class NdsRomCache(private val context: Context, private val settingsRepository: SettingsRepository) {
     companion object {
         private const val ROMS_CACHE_DIR = "extracted_roms"
-        private const val TEMP_FILE_NAME = "temp"
+        private const val STAGING_DIR = "extracted_roms_staging"
     }
 
-    private class CouldNotCreateRomCacheDirectoryException : Exception("Failed to create ROM cache directory")
-
+    private val lock = Mutex()
     private val cacheModifiedSubject = Channel<Unit>(Channel.CONFLATED)
 
-    fun getCacheSizeFlow(): Flow<SizeUnit> {
-        return cacheModifiedSubject.receiveAsFlow()
-            .onStart { emit(Unit) }
-            .map { calculateCacheSize() }
-    }
+    fun getCacheSizeFlow(): Flow<SizeUnit> = cacheModifiedSubject.receiveAsFlow()
+        .onStart { emit(Unit) }
+        .map { SizeUnit.Bytes(cacheDirectory()?.publishedFiles()?.sumOf(File::length) ?: 0L) }
 
-    fun clearCache(): Boolean {
-        val romCacheDir = context.externalCacheDir?.let { File(it, ROMS_CACHE_DIR) } ?: return false
-        val result = romCacheDir.deleteRecursively()
-        cacheModifiedSubject.trySend(Unit)
-
-        return result
+    suspend fun clearCache(): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val result = cacheDirectory()?.deleteRecursively() ?: return@withLock false
+            cacheModifiedSubject.trySend(Unit)
+            result
+        }
     }
 
     fun getCachedRomFile(rom: Rom, forUse: Boolean = false): Uri? {
-        val romHash = rom.uri.hashCode().toString()
-        val romCacheDir = context.externalCacheDir?.let { File(it, ROMS_CACHE_DIR) }
-        if (romCacheDir == null || !romCacheDir.isDirectory) {
-            return null
+        val cached = cacheDirectory()?.let { File(it, cacheKey(rom)) }
+        if (cached == null || !cached.isFile) return null
+        if (forUse) {
+            cached.setLastModified(System.currentTimeMillis())
+            Log.d("NdsRomCache", "cache hit bytes=" + cached.length())
         }
-
-        val romFile = File(romCacheDir, romHash)
-        return if (romFile.isFile) {
-            if (forUse) {
-                romFile.setLastModified(Date().time)
-            }
-
-            DocumentFile.fromFile(romFile).uri
-        } else {
-            null
-        }
+        return DocumentFile.fromFile(cached).uri
     }
 
-    /**
-     * Caches the file of the provided ROM. The caller is responsible for copying the contents of the file into the [FileOutputStream] provided by the [romExtractor].
-     *
-     * @param rom The ROM whose file will be cached
-     * @param romExtractor The handler that caller should use to provided the contents of the ROM's file. The callback should return true if the operation was successful
-     * or false if a problem occurred or the operation was interrupted. If false is returned, the cached file is deleted
-     */
-    fun cacheRom(rom: Rom, romExtractor: RomExtractor) {
-        val romCacheDir = context.externalCacheDir?.let { File(it, ROMS_CACHE_DIR) }
-        if (romCacheDir == null || !(romCacheDir.isDirectory || romCacheDir.mkdirs())) {
-            throw CouldNotCreateRomCacheDirectoryException()
-        }
+    suspend fun cacheRom(rom: Rom, expectedSize: Long, copy: (OutputStream, Long) -> Long): Uri {
+        val scope = currentCoroutineContext()
+        return lock.withLock {
+            scope.ensureActive()
+            getCachedRomFile(rom, true)?.let { return@withLock it }
+            val base = context.externalCacheDir ?: throw ArchiveResourceException(ArchiveResourceException.Kind.STORAGE)
+            val directory = File(base, ROMS_CACHE_DIR).createDirectory()
+            val staging = File(base, STAGING_DIR).createDirectory()
+            val maximum = settingsRepository.getRomCacheMaxSize().toBytes()
+            if (maximum <= 0 || expectedSize > maximum) {
+                throw ArchiveResourceException(ArchiveResourceException.Kind.CACHE_LIMIT)
+            }
+            if (expectedSize > StatFs(base.path).availableBytes) {
+                throw ArchiveResourceException(ArchiveResourceException.Kind.STORAGE)
+            }
 
-        val tempCachedFile = File(romCacheDir, TEMP_FILE_NAME)
-
-        try {
-            val romFileSize = romExtractor.getExtractedRomFileSize()
-            freeCacheSpaceIfRequired(romFileSize)
-
-            tempCachedFile.outputStream().use {
-                val success = romExtractor.saveRomFile(it)
-                if (success) {
-                    val romHash = rom.uri.hashCode().toString()
-                    val cachedFile = File(romCacheDir, romHash)
-                    tempCachedFile.renameTo(cachedFile)
-                    cacheModifiedSubject.trySend(Unit)
-                } else {
-                    tempCachedFile.delete()
+            val part = File.createTempFile("rom-", ".part", staging)
+            val target = File(directory, cacheKey(rom))
+            try {
+                val written = part.outputStream().use { output -> copy(output, maximum) }
+                if (written <= 0 || (expectedSize >= 0 && written != expectedSize)) {
+                    throw IOException("Archive entry has an unexpected size")
                 }
-            }
-        } catch (e: Exception) {
-            tempCachedFile.delete()
-            throw e
-        }
-    }
-
-    private fun calculateCacheSize(): SizeUnit {
-        val romCacheDir = context.externalCacheDir?.let { File(it, ROMS_CACHE_DIR) }
-        val cacheSize = romCacheDir?.listFiles()?.sumOf { file: File -> file.length() } ?: 0L
-        return SizeUnit.Bytes(cacheSize)
-    }
-
-    private fun freeCacheSpaceIfRequired(requiredSize: SizeUnit) {
-        val currentCacheSize = calculateCacheSize()
-        val maxCacheSize = settingsRepository.getRomCacheMaxSize()
-
-        val requiredCacheSize = currentCacheSize + requiredSize
-        if (requiredCacheSize > maxCacheSize) {
-            freeCacheSpace(requiredCacheSize - maxCacheSize)
-        }
-    }
-
-    private fun freeCacheSpace(sizeToFree: SizeUnit) {
-        val romCacheDir = context.externalCacheDir?.let { File(it, ROMS_CACHE_DIR) }
-        // Use the last modified timestamp to determine the last time the ROM was used. The timestamp must be updated whenever the ROM is requested for use
-        val romFilesByCreationDate = romCacheDir?.listFiles()?.sortedBy { file: File -> file.lastModified() } ?: return
-        var freedBytes = SizeUnit.Bytes(0)
-
-        for (file in romFilesByCreationDate) {
-            freedBytes += file.length()
-            file.delete()
-
-            if (freedBytes >= sizeToFree) {
-                break
+                scope.ensureActive()
+                try {
+                    Os.rename(part.path, target.path)
+                } catch (error: ErrnoException) {
+                    if (error.errno == OsConstants.ENOSPC) {
+                        throw ArchiveResourceException(ArchiveResourceException.Kind.STORAGE, error)
+                    }
+                    throw IOException(error)
+                }
+                Log.d("NdsRomCache", "published bytes=" + written)
+                evictToQuota(directory, target, maximum)
+                cacheModifiedSubject.trySend(Unit)
+                DocumentFile.fromFile(target).uri
+            } finally {
+                if (part.isFile && !part.delete()) Log.w("NdsRomCache", "Could not remove unfinished extraction")
             }
         }
     }
 
-    interface RomExtractor {
-        /**
-         * Returns the uncompressed size of the ROM file to be extracted.
-         */
-        fun getExtractedRomFileSize(): SizeUnit
+    private fun cacheDirectory() = context.externalCacheDir?.let { File(it, ROMS_CACHE_DIR) }
 
-        /**
-         * Requests the ROM to be extracted into the given [FileOutputStream]. This function should return true if the operation was successful or false if a problem occurred
-         * or the operation was interrupted. If false is returned, the cached file is deleted.
-         */
-        fun saveRomFile(fileStream: FileOutputStream): Boolean
+    private fun cacheKey(rom: Rom) = rom.uri.hashCode().toString()
+
+    private fun File.createDirectory(): File {
+        if (!isDirectory && !mkdirs() && !isDirectory) throw IOException("Could not create archive cache")
+        return this
+    }
+
+    private fun File.publishedFiles() = listFiles().orEmpty().filter { it.isFile && it.name.toIntOrNull() != null }
+
+    private fun evictToQuota(directory: File, added: File, maximum: Long) {
+        val files = directory.publishedFiles()
+        var bytes = files.sumOf(File::length)
+        if (bytes <= maximum) return
+        for (file in files.sortedBy(File::lastModified)) {
+            if (file == added) continue
+            val size = file.length()
+            if (file.delete()) bytes -= size
+            if (bytes <= maximum) break
+        }
     }
 }

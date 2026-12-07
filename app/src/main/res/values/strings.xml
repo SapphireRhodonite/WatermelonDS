@@ -302,6 +302,9 @@
     <string name="rom_ndz_unsupported_base_patch">.ndz patch against a base ROM (.delta.ndz). Not supported yet.</string>
     <string name="rom_ndz_unsupported_pair">.ndz container with several ROMs. Not supported yet.</string>
     <string name="rom_ndz_unsupported_corrupt">Damaged or truncated .ndz file.</string>
+    <string name="rom_7z_native_memory_limit">There is not enough memory available to extract this 7z. Close other apps, extract the .nds file, or use a smaller dictionary.</string>
+    <string name="rom_archive_storage_limit">There is not enough free storage to extract this game. Free up space and try again.</string>
+    <string name="rom_archive_cache_limit">This game is larger than the configured ROM cache limit. Increase the cache limit or open the uncompressed game.</string>
     <string name="rom_7z_memory_limit">This 7z needs about %1$d MB of memory, but the current limit is %2$d MB. Extract the .nds file or recompress using a smaller dictionary.</string>
     <string name="max_rom_cache_size">Max. ROM cache size</string>
     <string name="clear_extracted_rom_cache">Clear extracted ROM cache</string>

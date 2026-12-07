@@ -12,7 +12,7 @@ class RomPreferencesViewModel @Inject constructor(
 
     val romCacheSize get() = romCache.getCacheSizeFlow()
 
-    fun clearRomCache(): Boolean {
+    suspend fun clearRomCache(): Boolean {
         return romCache.clearCache()
     }
 }
