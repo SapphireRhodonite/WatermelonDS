@@ -1220,6 +1220,7 @@ open class EmulatorActivity : AppCompatActivity() {
                         is EmulatorUiEvent.OpenScreen.SettingsScreen -> {
                             val settingsIntent = Intent(this@EmulatorActivity, SettingsActivity::class.java).apply {
                                 putExtra(SettingsActivity.KEY_IN_GAME, true)
+                                putExtra(SettingsActivity.KEY_GAME_PANEL_DISPLAY, presentation?.display?.displayId ?: Display.INVALID_DISPLAY)
                                 putExtra(SettingsActivity.KEY_LOCK_INPUT_MAPPING, it.romSettingsOverrides.controllerMapping)
                                 putExtra(SettingsActivity.KEY_LOCK_INPUT_LAYOUT, it.romSettingsOverrides.controllerLayout)
                                 putExtra(SettingsActivity.KEY_LOCK_VIDEO_FILTERING, it.romSettingsOverrides.videoFiltering)

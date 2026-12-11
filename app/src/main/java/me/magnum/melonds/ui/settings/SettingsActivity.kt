@@ -33,7 +33,12 @@ class SettingsActivity :
     PreferenceFragmentCompat.OnPreferenceStartFragmentCallback,
     PreferenceFragmentCompat.OnPreferenceStartScreenCallback {
 
-    private val externalInfoController by lazy { me.magnum.melonds.ui.common.ExternalInfoDisplayController(this) }
+    private val externalInfoController by lazy {
+        val gamePanel = if (intent.getBooleanExtra(KEY_IN_GAME, false)) {
+            intent.getIntExtra(KEY_GAME_PANEL_DISPLAY, android.view.Display.INVALID_DISPLAY)
+        } else null
+        me.magnum.melonds.ui.common.ExternalInfoDisplayController(this, gamePanel)
+    }
     private val externalSettingsTitle = kotlinx.coroutines.flow.MutableStateFlow("")
 
     data class FocusedPref(val title: String, val summary: String?, val icon: android.graphics.drawable.Drawable?)
@@ -88,6 +93,7 @@ class SettingsActivity :
     companion object {
         const val KEY_ENTRY_POINT = "entry_point"
         const val KEY_IN_GAME = "in_game"
+        const val KEY_GAME_PANEL_DISPLAY = "game_panel_display"
         const val KEY_LOCK_INPUT_MAPPING = "lock_input_mapping"
         const val KEY_LOCK_INPUT_LAYOUT = "lock_input_layout"
         const val KEY_LOCK_VIDEO_FILTERING = "lock_video_filtering"

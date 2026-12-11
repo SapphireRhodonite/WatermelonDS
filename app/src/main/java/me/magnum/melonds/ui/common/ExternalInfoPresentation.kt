@@ -65,7 +65,10 @@ class ExternalInfoPresentation(
     }
 }
 
-class ExternalInfoDisplayController(private val activity: ComponentActivity) {
+class ExternalInfoDisplayController(
+    private val activity: ComponentActivity,
+    private val targetDisplayId: Int? = null,
+) {
 
     companion object {
         private val gameDisplays = MutableLiveData<Map<Any, Set<Int>>>(emptyMap())
@@ -119,7 +122,7 @@ class ExternalInfoDisplayController(private val activity: ComponentActivity) {
             val occupied = gameDisplays.value.orEmpty().values
             displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { target ->
                 target.displayId != currentDisplay.displayId && target.isValid && target.state != Display.STATE_OFF &&
-                    occupied.none { target.displayId in it }
+                    (targetDisplayId == null || target.displayId == targetDisplayId) && occupied.none { target.displayId in it }
             }
         } else null
         if (display == null) {
