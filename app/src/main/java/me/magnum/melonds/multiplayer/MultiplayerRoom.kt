@@ -434,12 +434,24 @@ object MultiplayerRoom {
         }.onFailure { runCatching { closeSocket(peer.fd) } }
     }
 
+    private const val IP_UNICAST_IF = 50
+
     private suspend fun follow(route: MultiplayerDirectNetwork.Route, port: Int) {
         while (mutableState.value?.role == Role.GUEST && mutableState.value?.closed == false) {
             val candidate = Socket()
             val socket = try {
                 candidate.bind(InetSocketAddress(route.local, 0))
-                ParcelFileDescriptor.fromSocket(candidate).use { bindInterface(it, route) }
+                ParcelFileDescriptor.fromSocket(candidate).use { socket ->
+                    when (MultiplayerNative.bindInterface(socket.fd, route.interfaceIndex)) {
+                        MultiplayerNative.INTERFACE_BOUND -> Unit
+                        MultiplayerNative.INTERFACE_PERMISSION_DENIED -> {
+                            val index = if (java.nio.ByteOrder.nativeOrder() == java.nio.ByteOrder.BIG_ENDIAN)
+                                route.interfaceIndex else Integer.reverseBytes(route.interfaceIndex)
+                            Os.setsockoptInt(socket.fileDescriptor, OsConstants.IPPROTO_IP, IP_UNICAST_IF, index)
+                        }
+                        else -> error("Wi-Fi Direct interface unavailable")
+                    }
+                }
                 candidate.connect(InetSocketAddress(route.owner, port), LINK_TIMEOUT_MS)
                 candidate.tcpNoDelay = true
                 candidate
