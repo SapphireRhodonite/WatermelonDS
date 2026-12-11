@@ -2459,7 +2459,7 @@ void main()
         uint bgmode = dispcnt & 0x7u;
         uint palBase = kAtlasPalette + eng * 0x400u;
 
-        color = c555a666(leerU16(palBase));
+        color = c555a666(reg(eng, linea, 25u) >> 16u);
 
         uint atlasBG = (eng == 0u) ? kAtlasABG : kAtlasBBG;
         uint maskBG  = (eng == 0u) ? 0x7FFFFu : 0x1FFFFu;

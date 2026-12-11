@@ -4076,25 +4076,23 @@ bool VulkanSurfacePresenter::runRetroArchFilter(
     {
         retro.topChain.shutdown();
         retro.bottomChain.shutdown();
+        takePrewarmedRetroArchChains(configKey, retro.topChain, retro.bottomChain);
     }
 
-    const bool consumedPrewarmedChains = !chainConfigMatches
-        && takePrewarmedRetroArchChains(configKey, retro.topChain, retro.bottomChain);
-    if (!consumedPrewarmedChains
-        && (!retro.topChain.configure(
-                surfaceState.config.retroShaderPresetPath,
-                sizing.sourceScreenWidth,
-                sizing.sourceScreenHeight,
-                sizing.outputScreenWidth,
-                sizing.outputScreenHeight,
-                surfaceState.config.retroShaderParameterOverrides)
-            || !retro.bottomChain.configure(
-                surfaceState.config.retroShaderPresetPath,
-                sizing.sourceScreenWidth,
-                sizing.sourceScreenHeight,
-                sizing.outputScreenWidth,
-                sizing.outputScreenHeight,
-                surfaceState.config.retroShaderParameterOverrides)))
+    if (!retro.topChain.configure(
+            surfaceState.config.retroShaderPresetPath,
+            sizing.sourceScreenWidth,
+            sizing.sourceScreenHeight,
+            sizing.outputScreenWidth,
+            sizing.outputScreenHeight,
+            surfaceState.config.retroShaderParameterOverrides)
+        || !retro.bottomChain.configure(
+            surfaceState.config.retroShaderPresetPath,
+            sizing.sourceScreenWidth,
+            sizing.sourceScreenHeight,
+            sizing.outputScreenWidth,
+            sizing.outputScreenHeight,
+            surfaceState.config.retroShaderParameterOverrides))
     {
         retro.topChain.shutdown();
         retro.bottomChain.shutdown();
