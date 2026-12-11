@@ -5,7 +5,14 @@ import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Build
+import android.view.Display
 import android.view.View
+import androidx.core.content.ContextCompat
+import androidx.window.layout.WindowMetricsCalculator
+import android.hardware.display.DisplayManager
+import me.magnum.melonds.domain.repositories.SettingsRepository
+import me.magnum.melonds.domain.model.ExternalDisplayMode
+import me.magnum.melonds.impl.layout.devicemapper.isBuiltInPanel
 import androidx.window.WindowSdkExtensions
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
@@ -18,9 +25,11 @@ import me.magnum.melonds.domain.model.Rect
 import me.magnum.melonds.domain.model.layout.ScreenFold
 import me.magnum.melonds.domain.model.ui.Orientation
 
-internal fun Activity.observeSeparatingFolds(view: View, onFoldableWindow: ((Float) -> Unit)? = null): Flow<List<ScreenFold>> {
+internal data class FoldWindow(val interiorDensity: Float?, val seams: List<ScreenFold>)
+
+internal fun Activity.observeFoldWindow(view: View, settings: SettingsRepository, selector: SecondaryDisplaySelector): Flow<FoldWindow> {
     val tracker = WindowInfoTracker.getOrCreate(this)
-    var foldable = onFoldableWindow != null && supportsFoldedWindows(tracker)
+    var foldable = supportsFoldedWindows(tracker)
     val viewBounds = callbackFlow {
         val origin = IntArray(2)
         fun updateBounds() {
@@ -30,13 +39,43 @@ internal fun Activity.observeSeparatingFolds(view: View, onFoldableWindow: ((Flo
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateBounds() }
         view.addOnLayoutChangeListener(listener)
         updateBounds()
-        awaitClose { view.removeOnLayoutChangeListener(listener) }
+        val displays = getSystemService(DisplayManager::class.java)
+        val displayListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = updateBounds()
+            override fun onDisplayRemoved(displayId: Int) = updateBounds()
+            override fun onDisplayChanged(displayId: Int) = updateBounds()
+        }
+        displays.registerDisplayListener(displayListener, null)
+        awaitClose {
+            view.removeOnLayoutChangeListener(listener)
+            displays.unregisterDisplayListener(displayListener)
+        }
     }
-    return combine(tracker.windowLayoutInfo(this), viewBounds) { info, bounds ->
+    return combine(tracker.windowLayoutInfo(this), viewBounds, settings.observeExternalDisplayMode()) { info, bounds, mode ->
+        if (mode == ExternalDisplayMode.MIRROR && selector.getSecondaryDisplay(this) != null) {
+            return@combine FoldWindow(null, emptyList())
+        }
         val features = info.displayFeatures.filterIsInstance<FoldingFeature>()
-        foldable = foldable || features.isNotEmpty()
-        if (foldable) onFoldableWindow?.invoke(view.resources.displayMetrics.density)
-        features.mapNotNull { feature ->
+        val display = ContextCompat.getDisplayOrDefault(this)
+        val internal = display.displayId == Display.DEFAULT_DISPLAY || display.isBuiltInPanel()
+        val density = view.resources.displayMetrics.density
+        val crossing = features.filter { feature ->
+            val rect = feature.bounds
+            if (feature.orientation == FoldingFeature.Orientation.HORIZONTAL) {
+                rect.width() > 0 && rect.top > bounds.y && rect.bottom < bounds.bottom && rect.left <= bounds.x && rect.right >= bounds.right
+            } else {
+                rect.height() > 0 && rect.left > bounds.x && rect.right < bounds.right && rect.top <= bounds.y && rect.bottom >= bounds.bottom
+            }
+        }
+        foldable = foldable || (internal && crossing.isNotEmpty())
+        val shortestDp = if (internal && foldable && features.isEmpty()) {
+            val maximum = WindowMetricsCalculator.getOrCreate().computeMaximumWindowMetrics(this).bounds
+            minOf(maximum.width(), maximum.height()) / density
+        } else 0f
+        if (!isFoldInterior(internal, crossing.isNotEmpty(), foldable, shortestDp)) {
+            return@combine FoldWindow(null, emptyList())
+        }
+        val seams = crossing.mapNotNull { feature ->
             val fold = feature.bounds
             if (!feature.isSeparating && (feature.occlusionType != FoldingFeature.OcclusionType.FULL || fold.isEmpty)) return@mapNotNull null
             val orientation = if (feature.orientation == FoldingFeature.Orientation.HORIZONTAL) Orientation.LANDSCAPE else Orientation.PORTRAIT
@@ -52,6 +91,7 @@ internal fun Activity.observeSeparatingFolds(view: View, onFoldableWindow: ((Flo
             }
             ScreenFold(orientation, ScreenFold.FoldType.SEAMLESS, localBounds)
         }
+        FoldWindow(density, seams)
     }.distinctUntilChanged()
 }
 

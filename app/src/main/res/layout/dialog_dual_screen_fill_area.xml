@@ -47,6 +47,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:id="@+id/textFirstFillSection"
                     android:text="@string/dual_screen_fill_section_internal"
                     android:textStyle="bold" />
 
@@ -87,6 +88,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:id="@+id/textSecondFillSection"
                     android:text="@string/dual_screen_fill_section_external"
                     android:textStyle="bold" />
 

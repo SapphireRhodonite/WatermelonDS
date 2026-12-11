@@ -451,4 +451,15 @@
     <string name="video_vulkan_driver_import_other_gpu">Installez un pilote Vulkan au format ZIP conçu pour votre GPU. Si le pilote ne peut pas être ouvert, le pilote système sera utilisé.</string>
     <string name="hint_search_cheats">Rechercher des codes de triche</string>
     <string name="no_cheats_found_from_search">Aucun code de triche correspondant</string>
+    <string name="foldable_layout_title">Disposition de l’écran pliable</string>
+    <string name="foldable_layout_summary">Dispose les deux écrans DS dans l’écran pliable. La première zone est en haut ou à gauche.</string>
+    <string name="foldable_layout_first_top">Première zone : écran supérieur</string>
+    <string name="foldable_layout_first_bottom">Première zone : écran inférieur</string>
+    <string name="foldable_layout_first_region">Première zone</string>
+    <string name="foldable_layout_second_region">Deuxième zone</string>
+    <string name="foldable_layout_alignment_summary">Première : %1$s • Deuxième : %2$s</string>
+    <string name="foldable_layout_alignment_defaults">Par défaut — Première : %1$s • Deuxième : %2$s</string>
+    <string name="screens_settings_title">Écrans</string>
+    <string name="screens_settings_summary">Dispositions, affichage et paramètres vidéo</string>
+    <string name="screens_appearance_title">Apparence</string>
 </resources>

@@ -18,10 +18,8 @@ abstract class BaseLayoutsViewModel(protected val layoutsRepository: LayoutsRepo
 
     abstract val selectedLayoutId: StateFlow<SelectedLayout>
 
-    fun addLayout(layout: LayoutConfiguration) {
-        viewModelScope.launch {
-            layoutsRepository.saveLayout(layout)
-        }
+    suspend fun restoreDeletedLayout(layout: LayoutConfiguration) {
+        layoutsRepository.restoreDeletedLayout(layout)
     }
 
     fun deleteLayout(layout: LayoutConfiguration) {

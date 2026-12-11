@@ -1,6 +1,7 @@
 package me.magnum.melonds.impl
 
 import android.content.Context
+import android.util.AtomicFile
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
@@ -10,19 +11,18 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.takeWhile
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.magnum.melonds.R
 import me.magnum.melonds.common.Deletable
 import me.magnum.melonds.common.filterNotDeleted
+import me.magnum.melonds.domain.model.layout.ConflictingLayoutIdException
 import me.magnum.melonds.domain.model.layout.LayoutConfiguration
+import me.magnum.melonds.domain.model.layout.LayoutNameRules
 import me.magnum.melonds.domain.repositories.LayoutsRepository
 import me.magnum.melonds.impl.dtos.layout.LayoutConfigurationDto
 import java.io.File
-import java.io.FileReader
-import java.io.OutputStreamWriter
 import java.lang.reflect.Type
 import java.util.UUID
 
@@ -38,6 +38,7 @@ class InternalLayoutsRepository(
 
     private val layoutsLoadLock = Mutex()
     private var areLayoutsLoaded = false
+    private val deletedLayoutNamePeers = mutableMapOf<UUID, Set<UUID>>()
     private val layouts = MutableStateFlow<List<Deletable<LayoutConfiguration>>>(emptyList())
 
     private val mGlobalLayoutPlaceholder by lazy {
@@ -65,15 +66,21 @@ class InternalLayoutsRepository(
 
     override suspend fun deleteLayout(layout: LayoutConfiguration) {
         ensureLayoutsAreLoaded()
-        val layoutToDelete = layouts.value.find { !it.isDeleted && it.data.id == layout.id }
-        if (layoutToDelete != null) {
-            layouts.update {
-                val layoutIndex = it.indexOf(layoutToDelete)
-                it.toMutableList().apply {
-                    set(layoutIndex, layoutToDelete.copy(isDeleted = true))
-                }
+        withContext(Dispatchers.IO) {
+            layoutsLoadLock.withLock {
+                val id = layout.id ?: return@withLock
+                val before = layouts.value
+                val index = before.indexOfFirst { !it.isDeleted && it.data.id == id }
+                if (index < 0) return@withLock
+                val deleted = before[index]
+                val peers = before.asSequence()
+                    .filter { !it.isDeleted && it.data.id != id && it.data.name == deleted.data.name }
+                    .mapNotNull { it.data.id }.toSet()
+                val updated = before.toMutableList()
+                updated[index] = deleted.copy(isDeleted = true)
+                persistLayouts(updated)
+                deletedLayoutNamePeers[id] = peers
             }
-            saveLayouts()
         }
     }
 
@@ -91,30 +98,63 @@ class InternalLayoutsRepository(
 
     override suspend fun saveLayout(layout: LayoutConfiguration) {
         ensureLayoutsAreLoaded()
-        if (layout.id == null) {
-            val newLayout = layout.copy(
-                id = UUID.randomUUID()
-            )
-            layouts.update {
-                it.toMutableList().apply {
-                    add(Deletable(newLayout, false))
+        withContext(Dispatchers.IO) {
+            layoutsLoadLock.withLock {
+                val before = layouts.value
+                val candidate = if (layout.id == null) layout.copy(id = UUID.randomUUID()) else layout
+                val index = before.indexOfFirst { it.data.id == candidate.id }
+                val previous = before.getOrNull(index)
+                if (previous?.isDeleted == true) throw ConflictingLayoutIdException()
+                if (previous == null || previous.data.name != candidate.name) {
+                    LayoutNameRules.requireAvailable(before.filterNotDeleted(), candidate)
                 }
+                val updated = before.toMutableList()
+                if (index >= 0) updated[index] = Deletable(candidate, false) else updated.add(Deletable(candidate, false))
+                persistLayouts(updated)
             }
-        } else {
-            val index = layouts.value.indexOfFirst { it.data.id == layout.id }
-            layouts.update {
-                it.toMutableList().apply {
-                    if (index >= 0) {
-                        // Replace existing
-                        set(index, Deletable(layout, false))
-                    } else {
-                        // Add new one
-                        add(Deletable(layout, false))
-                    }
+        }
+    }
+
+    override suspend fun restoreDeletedLayout(layout: LayoutConfiguration) {
+        ensureLayoutsAreLoaded()
+        withContext(Dispatchers.IO) {
+            layoutsLoadLock.withLock {
+                val id = layout.id ?: return@withLock
+                val before = layouts.value
+                val index = before.indexOfFirst { it.isDeleted && it.data == layout }
+                if (index < 0) return@withLock
+                LayoutNameRules.requireAvailable(before.filterNotDeleted(), layout, deletedLayoutNamePeers[id].orEmpty())
+                val updated = before.toMutableList()
+                updated[index] = Deletable(layout, false)
+                persistLayouts(updated)
+                deletedLayoutNamePeers.remove(id)
+            }
+        }
+    }
+
+    override suspend fun exportLayouts(): String = withContext(Dispatchers.IO) {
+        ensureLayoutsAreLoaded()
+        layoutsLoadLock.withLock {
+            gson.toJson(layouts.value.filterNotDeleted().filter { it.type != LayoutConfiguration.LayoutType.DEFAULT }
+                .map(LayoutConfigurationDto::fromModel))
+        }
+    }
+
+    override suspend fun importLayouts(json: String) {
+        ensureLayoutsAreLoaded()
+        withContext(Dispatchers.IO) {
+            val imported = requireNotNull(gson.fromJson<List<LayoutConfigurationDto>>(json, layoutListType)).map { it.toModel() }
+            layoutsLoadLock.withLock {
+                val before = layouts.value
+                val live = before.filterNotDeleted()
+                val deletedIds = before.filter { it.isDeleted }.map { it.data.id }.toSet()
+                if (imported.any { it.id in deletedIds }) throw ConflictingLayoutIdException()
+                val merged = LayoutNameRules.merge(live, imported)
+                if (merged != live) {
+                    persistLayouts(before + merged.drop(live.size).map { Deletable(it, false) }, mirror = false)
                 }
             }
         }
-        saveLayouts()
     }
 
     private suspend fun ensureLayoutsAreLoaded() = withContext(Dispatchers.IO) {
@@ -134,41 +174,32 @@ class InternalLayoutsRepository(
 
     private fun loadLayouts(): List<LayoutConfiguration> {
         val dataFile = File(context.filesDir, DATA_FILE)
-        if (!dataFile.isFile) {
+        val buffer = try {
+            AtomicFile(dataFile).readFully()
+        } catch (failure: java.io.FileNotFoundException) {
+            if (dataFile.exists()) throw failure
             return emptyList()
         }
-
-        return try {
-            val layouts = gson.fromJson<List<LayoutConfigurationDto>>(FileReader(dataFile), layoutListType)?.map {
-                it.toModel()
-            }
-            layouts ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
-        }
+        return requireNotNull(gson.fromJson<List<LayoutConfigurationDto>>(buffer.decodeToString(), layoutListType)).map { it.toModel() }
     }
 
-    private suspend fun saveLayouts() = withContext(Dispatchers.IO) {
-        val dataFile = File(context.filesDir, DATA_FILE)
-
+    private fun persistLayouts(updated: List<Deletable<LayoutConfiguration>>, mirror: Boolean = true) {
+        val file = AtomicFile(File(context.filesDir, DATA_FILE))
+        val encoded = gson.toJson(
+            updated.filterNotDeleted().filter { it.type != LayoutConfiguration.LayoutType.DEFAULT }
+                .map(LayoutConfigurationDto::fromModel),
+        ).encodeToByteArray()
+        val stream = file.startWrite()
         try {
-            val customLayoutsDtos = layouts.value.mapNotNull {
-                // Exclude deleted and default layouts. They shouldn't be saved
-                if (it.isDeleted || it.data.type == LayoutConfiguration.LayoutType.DEFAULT) {
-                    null
-                } else {
-                    LayoutConfigurationDto.fromModel(it.data)
-                }
-            }
-            val layoutsJson = gson.toJson(customLayoutsDtos)
-
-            OutputStreamWriter(dataFile.outputStream()).use {
-                it.write(layoutsJson)
-            }
-            settingsBackupManager.requestMirrorWrite()
-        } catch (e: Exception) {
-            e.printStackTrace()
+            stream.write(encoded)
+            stream.fd.sync()
+            file.finishWrite(stream)
+        } catch (failure: Exception) {
+            file.failWrite(stream)
+            throw failure
         }
+        layouts.value = updated
+        if (mirror) settingsBackupManager.requestMirrorWrite()
     }
 
     private fun buildDefaultLayout(): LayoutConfiguration {

@@ -1,6 +1,5 @@
 package me.magnum.melonds.ui.settings.fragments
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.preference.Preference
 import androidx.preference.MultiSelectListPreference
@@ -15,7 +14,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import me.magnum.melonds.R
 import me.magnum.melonds.common.vibration.TouchVibrator
 import me.magnum.melonds.ui.inputsetup.InputSetupActivity
-import me.magnum.melonds.ui.layouts.LayoutListActivity
 import me.magnum.melonds.ui.settings.PreferenceFragmentTitleProvider
 import me.magnum.melonds.ui.settings.SettingsActivity
 import me.magnum.melonds.ui.settings.preferences.InGameLockedPreference
@@ -47,11 +45,8 @@ class InputPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentTit
         val touchVibratePreference = findPreference<SwitchPreference>("input_touch_haptic_feedback_enabled")!!
         val vibrationStrengthPreference = findPreference<SeekBarPreference>("input_touch_haptic_feedback_strength")!!
         val keyMappingPreference = findPreference<InGameLockedPreference>("input_key_mapping")!!
-        val layoutsPreference = findPreference<InGameLockedPreference>("input_layouts")!!
         keyMappingPreference.isInGameLocked = requireActivity().intent.getBooleanExtra(SettingsActivity.KEY_LOCK_INPUT_MAPPING, false)
         keyMappingPreference.inGameLockedMessageRes = R.string.cannot_change_use_rom_settings
-        layoutsPreference.isInGameLocked = requireActivity().intent.getBooleanExtra(SettingsActivity.KEY_LOCK_INPUT_LAYOUT, false)
-        layoutsPreference.inGameLockedMessageRes = R.string.cannot_change_use_rom_settings
 
         if (!vibrator.supportsVibration()) {
             touchVibratePreference.isVisible = false
@@ -65,11 +60,6 @@ class InputPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentTit
         }
         keyMappingPreference.setOnPreferenceClickListener {
             val intent = InputSetupActivity.getGlobalIntent(requireContext())
-            startActivity(intent)
-            true
-        }
-        layoutsPreference.setOnPreferenceClickListener {
-            val intent = Intent(requireContext(), LayoutListActivity::class.java)
             startActivity(intent)
             true
         }

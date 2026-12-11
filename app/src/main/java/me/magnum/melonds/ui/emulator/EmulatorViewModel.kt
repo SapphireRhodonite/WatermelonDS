@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.take
@@ -180,7 +181,15 @@ import me.magnum.melonds.impl.retroachievements.offline.RetroAchievementsImageCa
 import me.magnum.melonds.impl.retroachievements.offline.SmartSyncSkipReason
 import me.magnum.melonds.impl.retroachievements.offline.SmartSyncEngine
 import me.magnum.melonds.impl.layout.PhysicalScreenSize
+import me.magnum.melonds.impl.layout.SinglePanelPresetPreference
+import me.magnum.melonds.impl.layout.fitLayoutSlots
+import me.magnum.melonds.impl.layout.SinglePanelLcdOptions
+import me.magnum.melonds.impl.layout.SinglePanelPreset
+import me.magnum.melonds.impl.layout.PresetAnchor
+import me.magnum.melonds.impl.layout.SinglePanelPresetState
+import me.magnum.melonds.impl.layout.composeSinglePanelRuntimeLayouts
 import me.magnum.melonds.impl.layout.DualScreenPresetConfiguration
+import me.magnum.melonds.impl.layout.selectPanelConfiguration
 import me.magnum.melonds.impl.layout.computeScaledScreenRect
 import me.magnum.melonds.impl.layout.foldPanels
 import me.magnum.melonds.impl.layout.UILayoutProvider
@@ -218,6 +227,7 @@ import java.net.URL
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import me.magnum.melonds.domain.model.layout.LayoutComponent
 import javax.inject.Inject
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -242,6 +252,7 @@ private const val RA_PENDING_BARRIER_TIMEOUT_MS = 3_000L
 class EmulatorViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val settingsRepository: SettingsRepository,
+    internal val singlePanelPresetPreference: SinglePanelPresetPreference,
     private val retroAchievementsEndpointProvider: RetroAchievementsEndpointProvider,
     private val romsRepository: RomsRepository,
     private val cheatsRepository: CheatsRepository,
@@ -442,9 +453,28 @@ class EmulatorViewModel @Inject constructor(
 
     private val _layout = MutableStateFlow<LayoutConfiguration?>(null)
 
-    private val foldableWindowDensity = MutableStateFlow<Float?>(null)
     private val screenGap = MutableStateFlow(settingsRepository.getScreenGap())
-    private val _currentLayout = uiLayoutProvider.currentLayout(screenGap).shareIn(viewModelScope, SharingStarted.Lazily)
+    internal val singlePanelPresetState = singlePanelPresetPreference.state
+    internal val presetFallbackGap = screenGap
+    internal val presetLayouts = layoutsRepository.getLayouts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
+
+    internal fun updateSinglePanelPreset(edit: (SinglePanelPresetState) -> SinglePanelPresetState) =
+        singlePanelPresetPreference.edit(edit)
+
+    internal suspend fun deletePresetLayout(layout: LayoutConfiguration) {
+        val id = layout.id ?: return
+        if (layout.type != LayoutConfiguration.LayoutType.CUSTOM) return
+        layoutsRepository.deleteLayout(layout)
+        if ((_emulatorState.value as? EmulatorState.RunningRom)?.rom?.config?.layoutId == id) {
+            onRunningRomLayoutSelected(null)
+        }
+        if (settingsRepository.getSelectedLayoutId() == id) {
+            settingsRepository.setSelectedLayoutId(LayoutConfiguration.DEFAULT_ID)
+        }
+    }
+    private val _currentLayout = uiLayoutProvider.currentLayout(screenGap).onEach { layout ->
+        layout?.first?.let { singlePanelPresetPreference.panelRatio.enter(LayoutConfiguration.LayoutPanelMode.forVariant(it)) }
+    }.shareIn(viewModelScope, SharingStarted.Lazily)
 
     private val _runtimeLayout = MutableStateFlow<RuntimeInputLayoutConfiguration?>(null)
     val runtimeLayout = _runtimeLayout.asStateFlow()
@@ -512,6 +542,9 @@ class EmulatorViewModel @Inject constructor(
 
     private val _dualScreenPreset = MutableStateFlow(settingsRepository.getDualScreenPreset())
     val dualScreenPreset = _dualScreenPreset.asStateFlow()
+
+    internal val foldableLayoutSettings = settingsRepository.observeFoldableLayoutSettings()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, settingsRepository.getFoldableLayoutSettings())
 
     val sameScreenSizeEnabled = settingsRepository.observeSameScreenSizeEnabled()
         .stateIn(viewModelScope, SharingStarted.Eagerly, settingsRepository.isSameScreenSizeEnabled())
@@ -1262,11 +1295,10 @@ class EmulatorViewModel @Inject constructor(
         return settingsRepository.shouldIgnoreDisplayCutoutInLayouts()
     }
 
-    fun setFoldableWindowDensity(density: Float) {
-        foldableWindowDensity.value = density
-    }
+    private val foldableWindowDensity = MutableStateFlow<Float?>(null)
 
-    fun setScreenFolds(folds: List<ScreenFold>) {
+    internal fun setScreenFolds(folds: me.magnum.melonds.impl.layout.FoldWindow) {
+        foldableWindowDensity.value = folds.interiorDensity
         uiLayoutProvider.updateFolds(folds)
     }
 
@@ -1290,6 +1322,7 @@ class EmulatorViewModel @Inject constructor(
 
     fun setScreenGap(gap: ScreenGap) {
         settingsRepository.setScreenGap(gap)
+        singlePanelPresetPreference.edit { it.copy(gapDp = gap.dp) }
         screenGap.value = gap
     }
 
@@ -1690,8 +1723,9 @@ class EmulatorViewModel @Inject constructor(
         if (!_emulatorState.value.isRunning()) return
         sessionCoroutineScope.launch {
             val includedIds = settingsRepository.getLayoutCycleIds()
+            val mode = _runtimeLayout.value?.panelMode ?: return@launch
             val candidates = layoutsRepository.getLayouts().first().filter {
-                it.id != null && (includedIds == null || it.id in includedIds)
+                it.isAvailableIn(mode) && it.id != null && (includedIds == null || it.id in includedIds)
             }
             if (candidates.isEmpty()) return@launch
             val currentId = (_emulatorState.value as? EmulatorState.RunningRom)?.rom?.config?.layoutId
@@ -2650,14 +2684,22 @@ class EmulatorViewModel @Inject constructor(
                 )
             }
 
-            combine(layoutConfiguration, dualScreenPresetConfiguration, sameScreenSizeEnabled, foldableWindowDensity) { config, dualScreenConfig, sameSize, density ->
-                val currentLayoutConfiguration = config.layoutConfiguration
+            val panelOptions = combine(singlePanelPresetState, singlePanelPresetPreference.panelRatio.state, ::Pair)
+            val layoutOverrides = combine(foldableLayoutSettings, panelOptions, screenGap) { fold, single, gap -> Triple(fold, single, gap) }
+            combine(layoutConfiguration, dualScreenPresetConfiguration, sameScreenSizeEnabled, foldableWindowDensity, layoutOverrides) { config, externalConfig, externalSameSize, windowDensity, overrides ->
+                val (foldSettings, options, storedGap) = overrides
+                val (storedSinglePanel, visit) = options
+                val storedLayoutConfiguration = config.layoutConfiguration
                 val currentLayoutVariant = config.layoutVariant
                 val currentVariant = currentLayoutVariant?.first
                 val currentLayout = currentLayoutVariant?.second
-                if (currentLayoutConfiguration == null || currentLayout == null || currentVariant == null) {
+                if (storedLayoutConfiguration == null || currentLayout == null || currentVariant == null) {
                     null
                 } else {
+                    val mode = LayoutConfiguration.LayoutPanelMode.forVariant(currentVariant)
+                    val currentLayoutConfiguration = if (storedLayoutConfiguration.isAvailableIn(mode)) storedLayoutConfiguration else {
+                        storedLayoutConfiguration.copy(type = LayoutConfiguration.LayoutType.DEFAULT, orientation = LayoutConfiguration.LayoutOrientation.FOLLOW_SYSTEM, useCustomOpacity = false)
+                    }
                     val opacity = if (currentLayoutConfiguration.useCustomOpacity) {
                         currentLayoutConfiguration.opacity
                     } else {
@@ -2665,10 +2707,17 @@ class EmulatorViewModel @Inject constructor(
                     }
 
                     val automatic = currentLayoutConfiguration.type == LayoutConfiguration.LayoutType.DEFAULT
-                    val matchSize = sameSize && automatic
+                    val foldInterior = mode == LayoutConfiguration.LayoutPanelMode.FOLD
+                    val density = windowDensity.takeIf { foldInterior }
+                    val singlePanelSettings = if (foldInterior) storedSinglePanel.withPanelRatio(visit.enabledFor(mode)) else storedSinglePanel
+                    val foldActive = foldInterior && foldSettings.preset != DualScreenPreset.OFF
+                    val (dualScreenConfig, sameSize) = selectPanelConfiguration(
+                        currentVariant, density, externalConfig, externalSameSize, foldSettings, visit.enabledFor(mode),
+                    )
+                    val matchSize = sameSize && (automatic || dualScreenConfig.preset != DualScreenPreset.OFF)
                     val foldPanels = currentVariant.foldPanels(
                         density, dualScreenConfig.preset != DualScreenPreset.OFF, automatic,
-                        if (automatic && density != null) (screenGap.value.dp * density).roundToInt() else 0,
+                        if (automatic && density != null) (storedGap.dp * density).roundToInt() else 0,
                     )
                     val foldedLayout = foldPanels?.applyPreset(currentLayout, dualScreenConfig, matchSize)
                     val matchedLayout = if (foldPanels == null && matchSize) {
@@ -2677,18 +2726,51 @@ class EmulatorViewModel @Inject constructor(
                             context, currentLayout, currentVariant,
                             dualScreenConfig.internalAlignmentOverride ?: preset.defaultInternalAlignment().takeUnless { preset == DualScreenPreset.OFF },
                             dualScreenConfig.externalAlignmentOverride ?: preset.defaultExternalAlignment().takeUnless { preset == DualScreenPreset.OFF },
+                            dualScreenConfig.keepAspectRatio,
                         )
                     } else null
-                    val adjustedLayout = foldedLayout ?: matchedLayout ?: applyDualScreenPresetLayoutOverrides(currentLayout, currentVariant, dualScreenConfig)
+                    val adjustedLayout = (foldedLayout ?: matchedLayout ?: applyDualScreenPresetLayoutOverrides(currentLayout, currentVariant, dualScreenConfig))
+                        .alignPanels(currentVariant, singlePanelSettings, dualScreenConfig.preset, foldPanels)
+                    val singlePanelLayout = if (foldActive) null else composeSinglePanelRuntimeLayouts(
+                        adjustedLayout, currentVariant, singlePanelSettings, density ?: context.resources.displayMetrics.density, storedGap.dp,
+                    )
+                    val panelLayout = foldPanels?.keepComponentsOffSeam(adjustedLayout) ?: adjustedLayout
+                    val manual = when {
+                        currentVariant.displays.secondaryScreenDisplay != null && dualScreenConfig.preset == DualScreenPreset.OFF && !matchSize -> {
+                            fun fit(screen: ScreenLayout, internal: Boolean) = with(dualScreenConfig) {
+                                screen.fitLayoutSlots(keepAspectRatio, integerScale) {
+                                    if (!automatic) SinglePanelLcdOptions()
+                                    else SinglePanelLcdOptions(
+                                        if (internal) internalFillWidth else externalFillWidth,
+                                        if (internal) internalFillHeight else externalFillHeight,
+                                        (if (internal) internalAlignmentOverride else externalAlignmentOverride)?.let { PresetAnchor.entries[it.ordinal] },
+                                        if (internal) singlePanelSettings.mainX else singlePanelSettings.externalX,
+                                    )
+                                }
+                            }
+                            panelLayout.copy(mainScreenLayout = fit(panelLayout.mainScreenLayout, true), secondaryScreenLayout = fit(panelLayout.secondaryScreenLayout, false))
+                        }
+                        currentVariant.displays.secondaryScreenDisplay == null && singlePanelSettings.selection == SinglePanelPreset.DISABLED &&
+                            !foldActive -> with(singlePanelSettings.options) {
+                            panelLayout.copy(mainScreenLayout = panelLayout.mainScreenLayout.fitLayoutSlots(keepRatio, integerScale) {
+                                if (!automatic) SinglePanelLcdOptions() else if (it == LayoutComponent.BOTTOM_SCREEN) bottom else top
+                            })
+                        }
+                        else -> panelLayout
+                    }
                     RuntimeInputLayoutConfiguration(
                         softInputBehaviour = config.softInputBehaviour,
                         softInputOpacity = opacity,
                         isHapticFeedbackEnabled = config.isHapticFeedbackEnabled,
                         layoutOrientation = currentLayoutConfiguration.orientation,
-                        layout = foldPanels?.keepComponentsOffSeam(adjustedLayout) ?: adjustedLayout,
+                        layout = singlePanelLayout?.normal ?: manual,
                         supportsScreenGap = currentVariant.supportsScreenGap(currentLayoutConfiguration.type),
+                        panelMode = mode,
+                        externalPreset = if (mode == LayoutConfiguration.LayoutPanelMode.DUAL) externalConfig.preset else DualScreenPreset.OFF,
                         foldOrientation = foldPanels?.takeIf { it.recommended == null }?.orientation,
                         foldPreset = dualScreenConfig.preset.takeIf { foldedLayout != null && it != DualScreenPreset.OFF },
+                        foldableSelection = foldSettings.preset,
+                        swappedSinglePanelLayout = singlePanelLayout?.swapped,
                     )
                 }
             }.collect(_runtimeLayout)
@@ -2702,6 +2784,33 @@ class EmulatorViewModel @Inject constructor(
         val isHapticFeedbackEnabled: Boolean,
         val inputOpacity: Int,
     )
+
+    private fun UILayout.alignPanels(
+        variant: UILayoutVariant,
+        options: SinglePanelPresetState,
+        preset: DualScreenPreset,
+        fold: me.magnum.melonds.impl.layout.FoldPanels?,
+    ): UILayout {
+        if (preset == DualScreenPreset.OFF) return this
+        fun ScreenLayout.place(first: Boolean): ScreenLayout = copy(components = components?.map { item ->
+            if (!item.isScreen()) return@map item
+            val primary = if (fold == null) first else item.component == LayoutComponent.TOP_SCREEN
+            val anchor = when {
+                fold != null -> if (primary) options.foldFirstX else options.foldSecondX
+                primary -> options.mainX
+                else -> options.externalX
+            }
+            if (anchor == me.magnum.melonds.impl.layout.PresetAnchor.CENTER) return@map item
+            val area = when {
+                fold != null -> if (primary) fold.first else fold.second
+                primary -> Rect(variant.uiInsets.left, 0, variant.uiSize.x - variant.uiInsets.left - variant.uiInsets.right, variant.uiSize.y)
+                else -> variant.displays.secondaryScreenDisplay?.let { Rect(0, 0, it.width, it.height) } ?: return@map item
+            }
+            val x = area.x + ((area.width - item.rect.width).coerceAtLeast(0) * anchor.fraction).roundToInt()
+            item.copy(rect = item.rect.copy(x = x))
+        })
+        return copy(mainScreenLayout = mainScreenLayout.place(true), secondaryScreenLayout = if (fold == null) secondaryScreenLayout.place(false) else secondaryScreenLayout)
+    }
 
     private fun applyDualScreenPresetLayoutOverrides(layout: UILayout, variant: UILayoutVariant, config: DualScreenPresetConfiguration): UILayout {
         if (config.preset == DualScreenPreset.OFF || variant.displays.secondaryScreenDisplay == null) {
@@ -6466,7 +6575,7 @@ class EmulatorViewModel @Inject constructor(
             RomPauseMenuOption.CHEATS -> emulatorSession.areCheatsEnabled()
             RomPauseMenuOption.VIEW_ACHIEVEMENTS -> emulatorSession.isRetroAchievementsEnabledForSession()
             RomPauseMenuOption.SYNC_RETRO_ACHIEVEMENTS -> buildRaPendingSyncMenuState().isVisible
-            RomPauseMenuOption.SCREEN_GAP -> _runtimeLayout.value?.supportsScreenGap == true
+            RomPauseMenuOption.SCREEN_GAP -> false
             RomPauseMenuOption.RENDERER_DEBUG -> rendererDebugToolsEnabled
             else -> true
         }

@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
+import android.app.Activity
 import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -24,6 +27,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Button
 import androidx.compose.material.ContentAlpha
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
@@ -44,6 +49,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.rememberScaffoldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +68,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.core.content.getSystemService
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -69,9 +77,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import me.magnum.melonds.R
+import me.magnum.melonds.domain.model.ExternalDisplayMode
+import me.magnum.melonds.domain.repositories.SettingsRepository
+import me.magnum.melonds.impl.layout.SecondaryDisplaySelector
+import me.magnum.melonds.ui.emulator.render.GamePanelActivity
+import me.magnum.melonds.domain.model.layout.DuplicateLayoutNameException
 import me.magnum.melonds.domain.model.layout.LayoutConfiguration
 import me.magnum.melonds.ui.common.MelonPreviewSet
 import me.magnum.melonds.ui.layouteditor.LayoutEditorActivity
@@ -82,6 +96,8 @@ import java.util.UUID
 @Composable
 fun LayoutsScreen(
     viewModel: BaseLayoutsViewModel,
+    panelMode: LayoutConfiguration.LayoutPanelMode,
+    showActiveSelection: Boolean,
     onNavigateBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -90,9 +106,12 @@ fun LayoutsScreen(
     val selectedLayout by viewModel.selectedLayoutId.collectAsStateWithLifecycle()
     val layoutEditorLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
 
+    val visible = layouts.orEmpty().filter { it.isAvailableIn(panelMode) }
+    val selected = selectedLayout.layoutId
     LayoutsScreenContent(
-        layouts = layouts ?: emptyList(),
-        selectedLayoutId = selectedLayout.layoutId,
+        layouts = visible,
+        selectedLayoutId = if (selected == null || visible.any { it.id == selected }) selected else LayoutConfiguration.DEFAULT_ID,
+        showActiveSelection = showActiveSelection,
         onLayoutSelected = viewModel::setSelectedLayoutId,
         onCreateLayout = {
             val intent = Intent(context, LayoutEditorActivity::class.java)
@@ -104,7 +123,7 @@ fun LayoutsScreen(
             layoutEditorLauncher.launch(intent)
         },
         onDeleteLayout = viewModel::deleteLayout,
-        onUndoDelete = viewModel::addLayout,
+        onUndoDelete = viewModel::restoreDeletedLayout,
         onBackClick = onNavigateBack,
     )
 }
@@ -113,14 +132,16 @@ fun LayoutsScreen(
 private fun LayoutsScreenContent(
     layouts: List<LayoutConfiguration>,
     selectedLayoutId: UUID?,
+    showActiveSelection: Boolean = true,
     onLayoutSelected: (UUID?) -> Unit,
     onCreateLayout: () -> Unit,
     onEditLayout: (UUID) -> Unit,
     onDeleteLayout: (LayoutConfiguration) -> Unit,
-    onUndoDelete: (LayoutConfiguration) -> Unit,
+    onUndoDelete: suspend (LayoutConfiguration) -> Unit,
     onBackClick: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingDelete by remember { mutableStateOf<LayoutConfiguration?>(null) }
     val scaffoldState = rememberScaffoldState(snackbarHostState = snackbarHostState)
     val initialFocusRequester = remember { FocusRequester() }
     val deleteLayoutEvent = remember {
@@ -136,15 +157,6 @@ private fun LayoutsScreenContent(
         title = stringResource(R.string.layouts),
         onBack = onBackClick,
         scaffoldState = scaffoldState,
-        actions = {
-            IconButton(onClick = onCreateLayout) {
-                Icon(
-                    painter = rememberVectorPainter(Icons.Default.Add),
-                    contentDescription = stringResource(R.string.action_layouts_new),
-                    tint = colors.text,
-                )
-            }
-        },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize()
@@ -158,22 +170,49 @@ private fun LayoutsScreenContent(
             ),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
         ) {
+            if (!showActiveSelection) item(key = "inactive-layout-hint") {
+                Text(stringResource(R.string.screen_presets_layout_inactive), color = colors.text)
+            }
+            item(key = "new-layout") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onCreateLayout).padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = colors.text)
+                    Text(stringResource(R.string.action_layouts_new), modifier = Modifier.padding(start = 8.dp), color = colors.text)
+                }
+            }
             items(
                 items = layouts,
                 key = { it.id ?: UUID.randomUUID() },
             ) { layout ->
                 LayoutItem(
                     layout = layout,
-                    isSelected = layout.id == selectedLayoutId,
+                    isSelected = showActiveSelection && layout.id == selectedLayoutId,
                     onLayoutSelected = { onLayoutSelected(layout.id) },
                     onEditLayout = { layout.id?.let(onEditLayout) },
-                    onDeleteLayout = {
-                        deleteLayoutEvent.tryEmit(layout)
-                        onDeleteLayout(layout)
-                    },
+                    onDeleteLayout = { pendingDelete = layout },
                 )
             }
         }
+    }
+
+    pendingDelete?.let { layout ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.delete)) },
+            text = { Text(layout.name.orEmpty()) },
+            confirmButton = {
+                Button(onClick = {
+                    pendingDelete = null
+                    deleteLayoutEvent.tryEmit(layout)
+                    onDeleteLayout(layout)
+                }) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                Button(onClick = { pendingDelete = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 
     val resources = LocalResources.current
@@ -184,7 +223,15 @@ private fun LayoutsScreenContent(
                 actionLabel = resources.getString(R.string.undo),
             )
             if (result == SnackbarResult.ActionPerformed) {
-                onUndoDelete(layout)
+                try {
+                    onUndoDelete(layout)
+                } catch (_: DuplicateLayoutNameException) {
+                    snackbarHostState.showSnackbar(resources.getString(R.string.duplicate_layout_name))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    snackbarHostState.showSnackbar(resources.getString(R.string.layout_save_error))
+                }
             }
         }
     }
@@ -217,8 +264,16 @@ private fun LayoutItem(
                 end = if (isCustomLayout) optionsFocusRequester else FocusRequester.Default
             }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onLayoutSelected)
+            .onPreviewKeyEvent {
+                if (!isCustomLayout || it.type != KeyEventType.KeyDown || it.nativeKeyEvent.repeatCount > 0) false
+                else when (it.nativeKeyEvent.keyCode) {
+                    AndroidKeyEvent.KEYCODE_BUTTON_X -> { onEditLayout(); true }
+                    AndroidKeyEvent.KEYCODE_BUTTON_Y -> { onDeleteLayout(); true }
+                    else -> false
+                }
+            }
             .onKeyEvent {
-                if (it.type == KeyEventType.KeyDown && it.key == Key.Menu) {
+                if (isCustomLayout && it.type == KeyEventType.KeyDown && it.key == Key.Menu) {
                     showMenu = true
                     true
                 } else {
@@ -329,4 +384,28 @@ private fun PreviewLayoutsScreen() {
             onBackClick = { }
         )
     }
+}
+
+@Composable
+internal fun rememberLayoutPanelMode(
+    activity: Activity,
+    settingsRepository: SettingsRepository,
+    selector: SecondaryDisplaySelector,
+): LayoutConfiguration.LayoutPanelMode {
+    fun current(): LayoutConfiguration.LayoutPanelMode =
+        if (settingsRepository.getExternalDisplayMode() == ExternalDisplayMode.MELON_DUAL_DS &&
+            selector.getSecondaryDisplay(activity) { GamePanelActivity.canOpen(activity, it) } != null
+        ) LayoutConfiguration.LayoutPanelMode.DUAL else LayoutConfiguration.LayoutPanelMode.SINGLE
+    var mode by remember(activity) { mutableStateOf(current()) }
+    DisposableEffect(activity) {
+        val displayManager = activity.getSystemService<DisplayManager>()
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) { mode = current() }
+            override fun onDisplayRemoved(displayId: Int) { mode = current() }
+            override fun onDisplayChanged(displayId: Int) { mode = current() }
+        }
+        displayManager?.registerDisplayListener(listener, null)
+        onDispose { displayManager?.unregisterDisplayListener(listener) }
+    }
+    return mode
 }

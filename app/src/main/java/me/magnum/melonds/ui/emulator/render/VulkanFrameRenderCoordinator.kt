@@ -210,7 +210,7 @@ class VulkanFrameRenderCoordinator(
         width: Int,
         height: Int,
     ) {
-        if (stopped) {
+        if (stopped || width <= 0 || height <= 0) {
             return
         }
         val shouldAttach = synchronized(surfacesLock) {
@@ -780,6 +780,13 @@ class VulkanFrameRenderCoordinator(
             if (staleSurfaceId != 0) {
                 MelonEmulator.detachVulkanSurface(staleSurfaceId)
                 return
+            }
+
+            if (surfaceId != 0) {
+                val (latestWidth, latestHeight) = surfaceView.getCurrentSurfaceSize()
+                if (latestWidth > 0 && latestHeight > 0 && (width != latestWidth || height != latestHeight)) {
+                    MelonEmulator.resizeVulkanSurface(surfaceId, latestWidth, latestHeight)
+                }
             }
 
             if (surfaceId != 0 && immediateConfig != null) {

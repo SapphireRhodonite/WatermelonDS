@@ -68,7 +68,7 @@ internal object PhysicalScreenSize {
 
     fun matchLayout(
         context: Context, layout: UILayout, variant: UILayoutVariant,
-        mainAlignment: ScreenAlignment?, secondaryAlignment: ScreenAlignment?,
+        mainAlignment: ScreenAlignment?, secondaryAlignment: ScreenAlignment?, keepAspectRatio: Boolean,
     ): UILayout? {
         val main = variant.displays.mainScreenDisplay
         val secondary = variant.displays.secondaryScreenDisplay ?: return null
@@ -83,7 +83,7 @@ internal object PhysicalScreenSize {
         return fit(
             layout, Build.MANUFACTURER, Build.MODEL, Build.DEVICE, mainDisplay.readMetrics(main), otherDisplay.readMetrics(secondary),
             mainInsets.availableRect(variant.uiSize.x, variant.uiSize.y),
-            secondaryInsets.availableRect(secondary.width, secondary.height), mainAlignment, secondaryAlignment,
+            secondaryInsets.availableRect(secondary.width, secondary.height), mainAlignment, secondaryAlignment, keepAspectRatio,
         )
     }
 
@@ -92,7 +92,7 @@ internal object PhysicalScreenSize {
     internal fun fit(
         layout: UILayout, manufacturer: String, model: String, device: String,
         main: Metrics, secondary: Metrics, mainArea: Rect, secondaryArea: Rect,
-        mainAlignment: ScreenAlignment? = null, secondaryAlignment: ScreenAlignment? = null,
+        mainAlignment: ScreenAlignment? = null, secondaryAlignment: ScreenAlignment? = null, keepAspectRatio: Boolean = true,
     ): UILayout? {
         val mainScreen = layout.mainScreenLayout.components?.singleOrNull { it.isScreen() } ?: return null
         val otherScreen = layout.secondaryScreenLayout.components?.singleOrNull { it.isScreen() } ?: return null
@@ -108,14 +108,14 @@ internal object PhysicalScreenSize {
         }
         val mainDpi = main.logicalDpi(calibration?.first) ?: return null
         val otherDpi = secondary.logicalDpi(calibration?.second) ?: return null
-        val widthInches = minOf(
-            mainArea.width / mainDpi.first, mainArea.height / mainDpi.second * 4 / 3,
-            secondaryArea.width / otherDpi.first, secondaryArea.height / otherDpi.second * 4 / 3,
-        )
+        val commonWidth = minOf(mainArea.width / mainDpi.first, secondaryArea.width / otherDpi.first)
+        val commonHeight = minOf(mainArea.height / mainDpi.second, secondaryArea.height / otherDpi.second)
+        val widthInches = if (keepAspectRatio) minOf(commonWidth, commonHeight * 4 / 3) else commonWidth
+        val heightInches = if (keepAspectRatio) widthInches * 3 / 4 else commonHeight
 
         fun ScreenLayout.resize(area: Rect, dpi: Pair<Double, Double>, alignment: ScreenAlignment?): ScreenLayout {
             val width = (widthInches * dpi.first).roundToInt().coerceIn(1, area.width)
-            val height = (widthInches * 3 / 4 * dpi.second).roundToInt().coerceIn(1, area.height)
+            val height = (heightInches * dpi.second).roundToInt().coerceIn(1, area.height)
             val top = when (alignment) {
                 ScreenAlignment.TOP -> area.y
                 ScreenAlignment.BOTTOM -> area.bottom - height

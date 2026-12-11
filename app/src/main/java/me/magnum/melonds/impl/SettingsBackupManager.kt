@@ -9,12 +9,16 @@ import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.magnum.melonds.database.MelonDatabase
+import me.magnum.melonds.domain.repositories.LayoutsRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -28,6 +32,7 @@ class SettingsBackupManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val preferences: SharedPreferences,
     private val database: MelonDatabase,
+    private val layoutsRepository: Lazy<LayoutsRepository>,
 ) : OnSharedPreferenceChangeListener {
     companion object {
         private const val TAG = "SettingsBackupManager"
@@ -122,14 +127,19 @@ class SettingsBackupManager @Inject constructor(
         }.getOrDefault(false)
     }
 
-    fun restoreMirrorFrom(treeUri: Uri) {
-        runCatching {
-            val mirrorDocument = getMirrorDocument(treeUri) ?: return
-            context.contentResolver.openInputStream(mirrorDocument.uri)?.use { input ->
-                restoreBackupJson(JSONObject(input.reader().readText()))
-            }
-        }.onFailure {
-            Log.w(TAG, "Failed to restore settings mirror from $treeUri", it)
+    suspend fun restoreMirrorFrom(treeUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val mirrorDocument = getMirrorDocument(treeUri) ?: return@withContext false
+            val json = context.contentResolver.openInputStream(mirrorDocument.uri)?.bufferedReader()?.use {
+                JSONObject(it.readText())
+            } ?: return@withContext false
+            restoreBackupJson(json)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w(TAG, "Failed to restore settings mirror", failure)
+            false
         }
     }
 
@@ -249,14 +259,22 @@ class SettingsBackupManager @Inject constructor(
         return sanitized
     }
 
-    fun restore(treeUri: Uri) {
+    suspend fun restore(treeUri: Uri) {
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: return
         val backupDoc = root.findFile(MELON_DUAL_DS_OPTIONS_FILE)
         if (backupDoc != null) {
             context.contentResolver.openInputStream(backupDoc.uri)?.use { input ->
                 restoreBackupJson(JSONObject(input.reader().readText()))
             }
+            requestMirrorWrite()
             return
+        }
+
+        root.findFile(LAYOUTS_FILE)?.let { layoutDoc ->
+            val layoutJson = context.contentResolver.openInputStream(layoutDoc.uri)?.bufferedReader()?.use {
+                it.readText()
+            } ?: error("Cannot read layout backup")
+            layoutsRepository.get().importLayouts(layoutJson)
         }
 
         val settingsDoc = root.findFile(SETTINGS_FILE)
@@ -264,56 +282,13 @@ class SettingsBackupManager @Inject constructor(
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val text = input.reader().readText()
                 val json = JSONObject(text)
-                val editor = preferences.edit()
-                for (key in json.keys()) {
-                    if (key in EXCLUDED_PREF_KEYS) continue
-                    val value = json.get(key)
-                    when (value) {
-                        is Boolean -> editor.putBoolean(key, value)
-                        is Int -> {
-                            if (key in LONG_PREF_KEYS) {
-                                editor.putLong(key, value.toLong())
-                            } else {
-                                editor.putInt(key, value)
-                            }
-                        }
-                        is Long -> editor.putLong(key, value)
-                        is Double -> editor.putFloat(key, value.toFloat())
-                        is String -> editor.putString(key, value)
-                        is JSONArray -> {
-                            val set = mutableSetOf<String>()
-                            for (i in 0 until value.length()) {
-                                set.add(value.getString(i))
-                            }
-                            editor.putStringSet(key, set)
-                        }
-                        is Number -> {
-                            val current = preferences.all[key]
-                            when {
-                                current is Long || key in LONG_PREF_KEYS -> editor.putLong(key, value.toLong())
-                                current is Int -> editor.putInt(key, value.toInt())
-                                current is Float -> editor.putFloat(key, value.toFloat())
-                                value is Double -> editor.putFloat(key, value.toFloat())
-                                else -> editor.putLong(key, value.toLong())
-                            }
-                        }
-                    }
-                }
-                editor.apply()
+                restoreSettingsJson(json)
             }
         }
 
         val controllerDoc = root.findFile(CONTROLLER_FILE)
         controllerDoc?.uri?.let { uri ->
             val dest = File(context.filesDir, CONTROLLER_FILE)
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                writeBytesAtomically(dest, input.readBytes())
-            }
-        }
-
-        val layoutsDoc = root.findFile(LAYOUTS_FILE)
-        layoutsDoc?.uri?.let { uri ->
-            val dest = File(context.filesDir, LAYOUTS_FILE)
             context.contentResolver.openInputStream(uri)?.use { input ->
                 writeBytesAtomically(dest, input.readBytes())
             }
@@ -329,18 +304,20 @@ class SettingsBackupManager @Inject constructor(
         }
     }
 
-    private fun restoreBackupJson(json: JSONObject) {
+    private suspend fun restoreBackupJson(json: JSONObject) {
+        if (json.has("layouts")) layoutsRepository.get().importLayouts(json.getJSONArray("layouts").toString())
         json.optJSONObject("settings")?.let { restoreSettingsJson(it) }
         restoreJsonFile(json, "controllerConfig", CONTROLLER_FILE)
-        restoreJsonFile(json, "layouts", LAYOUTS_FILE)
         restoreJsonFile(json, "backgrounds", BACKGROUNDS_FILE)
         restoreRomsJson(json)
         json.optJSONObject("cheats")?.let { restoreCheatsJson(it) }
-        requestMirrorWrite()
     }
 
     private fun restoreSettingsJson(json: JSONObject) {
         val editor = preferences.edit()
+        if (!json.has("foldable_layout_settings") && json.has("dual_screen_preset")) {
+            editor.remove("foldable_layout_settings")
+        }
         for (key in json.keys()) {
             if (key in EXCLUDED_PREF_KEYS) continue
             val value = json.get(key)
@@ -480,11 +457,11 @@ class SettingsBackupManager @Inject constructor(
         backupUnifiedLayout(treeUri, EXTERNAL_LAYOUT_FILE)
     }
 
-    fun restoreInternalLayout(treeUri: Uri) {
+    suspend fun restoreInternalLayout(treeUri: Uri) {
         restoreUnifiedLayout(treeUri, INTERNAL_LAYOUT_FILE)
     }
 
-    fun restoreExternalLayout(treeUri: Uri) {
+    suspend fun restoreExternalLayout(treeUri: Uri) {
         restoreUnifiedLayout(treeUri, EXTERNAL_LAYOUT_FILE)
     }
 
@@ -503,14 +480,14 @@ class SettingsBackupManager @Inject constructor(
         }
     }
 
-    private fun restoreUnifiedLayout(treeUri: Uri, fileName: String) {
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return
-        val src = root.findFile(fileName) ?: return
-
-        val layouts = context.contentResolver.openInputStream(src.uri)?.use { input ->
-            runCatching { JSONArray(input.reader().readText()) }.getOrNull()
-        } ?: return
-        writeTextAtomically(File(context.filesDir, LAYOUTS_FILE), layouts.toString())
+    private suspend fun restoreUnifiedLayout(treeUri: Uri, fileName: String) {
+        val root = requireNotNull(DocumentFile.fromTreeUri(context, treeUri))
+        val src = requireNotNull(root.findFile(fileName))
+        val layouts = requireNotNull(context.contentResolver.openInputStream(src.uri)?.bufferedReader()?.use {
+            it.readText()
+        })
+        layoutsRepository.get().importLayouts(layouts)
+        requestMirrorWrite()
     }
 
     private fun writeTextAtomically(file: File, text: String) {

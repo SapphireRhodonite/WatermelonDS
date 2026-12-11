@@ -26,20 +26,20 @@ class UILayoutProvider(private val defaultLayoutProvider: DefaultLayoutProvider)
     private val currentUiSize = MutableStateFlow<Point?>(null)
     private val currentUiInsets = MutableStateFlow<Insets?>(null)
     private val currentOrientation = MutableStateFlow<Orientation?>(null)
-    private val currentFolds = MutableStateFlow<List<ScreenFold>?>(null)
+    private val currentFolds = MutableStateFlow<FoldWindow?>(null)
     private val currentDisplays = MutableStateFlow<LayoutDisplayPair?>(null)
 
     private val currentLayoutVariant = combine(currentUiSize, currentUiInsets, currentOrientation, currentFolds, currentDisplays) { size, insets, orientation, folds, displays ->
         if (size == null || insets == null || orientation == null || folds == null || displays == null) {
             null
         } else {
-            val usableFolds = folds.filter { fold ->
+            val usableFolds = folds.seams.filter { fold ->
                 when (fold.orientation) {
                     Orientation.LANDSCAPE -> fold.foldBounds.y > insets.top && fold.foldBounds.bottom < size.y - insets.bottom
                     Orientation.PORTRAIT -> fold.foldBounds.x > insets.left && fold.foldBounds.right < size.x - insets.right
                 }
             }
-            UILayoutVariant(size, insets, orientation, usableFolds, displays)
+            UILayoutVariant(size, insets, orientation, usableFolds, displays, folds.interiorDensity != null && displays.secondaryScreenDisplay == null)
         }
     }.distinctUntilChanged().debounce(50.milliseconds)
 
@@ -65,7 +65,7 @@ class UILayoutProvider(private val defaultLayoutProvider: DefaultLayoutProvider)
         currentUiInsets.value = insets
     }
 
-    fun updateFolds(folds: List<ScreenFold>) {
+    internal fun updateFolds(folds: FoldWindow) {
         currentFolds.value = folds
     }
 
@@ -78,12 +78,17 @@ class UILayoutProvider(private val defaultLayoutProvider: DefaultLayoutProvider)
     }
 
     private fun getOptimalLayoutForVariant(layoutConfiguration: LayoutConfiguration, variant: UILayoutVariant, gap: ScreenGap): UILayout {
+        if (!layoutConfiguration.isAvailableIn(LayoutConfiguration.LayoutPanelMode.forVariant(variant))) {
+            return defaultLayoutProvider.buildDefaultLayout(variant, gap)
+        }
         val exactLayoutMatch = layoutConfiguration.layoutVariants[variant]
         if (exactLayoutMatch != null) {
             return populateLayoutIfRequired(exactLayoutMatch, variant)
         }
 
-        val bestLayoutVariant = findSimilarLayoutVariant(layoutConfiguration, variant)
+        val mode = LayoutConfiguration.LayoutPanelMode.forVariant(variant)
+        val compatible = layoutConfiguration.layoutVariants.filterKeys { LayoutConfiguration.LayoutPanelMode.forVariant(it) == mode }
+        val bestLayoutVariant = findSimilarLayoutVariant(layoutConfiguration.copy(layoutVariants = compatible), variant)
         if (bestLayoutVariant != null) {
             return populateLayoutIfRequired(bestLayoutVariant, variant)
         }

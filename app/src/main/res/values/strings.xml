@@ -420,6 +420,9 @@
     <string name="conservative_coverage_depth_bias_summary">Depth bias applied to expanded polys (0–2000 = 0.000000–0.002000). Use only if you see z-fighting/flicker.</string>
     <string name="debug_3d_clear_magenta">Debug: clear 3D to magenta</string>
     <string name="debug_3d_clear_magenta_summary">If cracks turn magenta, they are coverage gaps. Debug only.</string>
+    <string name="screens_settings_title">Screens</string>
+    <string name="screens_settings_summary">Layouts, display and video settings</string>
+    <string name="screens_appearance_title">Appearance</string>
     <string name="category_video">Video</string>
     <string name="category_video_summary">Filter, threaded rendering, FPS counter</string>
     <string name="filter">Filter</string>
@@ -1226,4 +1229,36 @@
     <string name="ra_loss_alerts">Enable loss alerts</string>
     <string name="ra_loss_alerts_summary">Notify me if pending hardcore results are lost when the app closes unexpectedly.</string>
     <string name="ra_loss_alerts_blocked">Notifications are blocked. You can enable them in Android settings and then turn on loss alerts here.</string>
+    <string name="foldable_layout_title">Foldable screen layout</string>
+    <string name="foldable_layout_summary">Arrange both DS screens within the foldable display. The first region is above or to the left.</string>
+    <string name="foldable_layout_first_top">First region: top screen</string>
+    <string name="foldable_layout_first_bottom">First region: bottom screen</string>
+    <string name="foldable_layout_first_region">First region</string>
+    <string name="foldable_layout_second_region">Second region</string>
+    <string name="foldable_layout_alignment_summary">First: %1$s • Second: %2$s</string>
+    <string name="foldable_layout_alignment_defaults">Defaults — First: %1$s • Second: %2$s</string>
+    <string name="screen_presets_title">Screen Presets</string>
+    <string name="screen_presets_and_layout">Screen Presets &amp; Layout</string>
+    <string name="screen_presets_horizontal_alignment">Horizontal alignment</string>
+    <string name="screen_presets_landscape_equal">Landscape 1:1</string>
+    <string name="screen_presets_landscape_weighted">Landscape x:1</string>
+    <string name="screen_presets_vertical">Vertical</string>
+    <string name="screen_presets_full_screen">Full screen</string>
+    <string name="screen_presets_touch_hybrid">Touch hybrid</string>
+    <string name="screen_presets_vertical_gap">Vertical with gap</string>
+    <string name="screen_presets_second_display">Second display</string>
+    <string name="screen_presets_image_filter">Image filter</string>
+    <string name="screen_presets_layout_inactive">A preset is active. The layout you select here applies when presets are disabled.</string>
+    <string name="screen_presets_left">Left</string>
+    <string name="screen_presets_right">Right</string>
+    <string name="duplicate_layout_name">A layout already uses this name. Choose a different name.</string>
+    <string name="layout_save_error">Could not save the layout.</string>
+    <string name="panel_import">Import layouts</string>
+    <string name="panel_export">Export layouts</string>
+    <string name="panel_imported">Layouts imported</string>
+    <string name="panel_exported">Layouts exported</string>
+    <string name="panel_preset">Preset</string>
+    <string name="panel_scaling">Scaling</string>
+    <string name="panel_active">Active</string>
+    <string name="panel_disabled">Disabled</string>
 </resources>

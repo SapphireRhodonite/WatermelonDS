@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
@@ -41,6 +43,7 @@ import me.magnum.melonds.domain.model.ConsoleType
 import me.magnum.melonds.domain.model.ControllerConfiguration
 import me.magnum.melonds.domain.model.DldiSdCardConfiguration
 import me.magnum.melonds.domain.model.DualScreenPreset
+import me.magnum.melonds.domain.model.FoldableLayoutSettings
 import me.magnum.melonds.domain.model.EmulatorConfiguration
 import me.magnum.melonds.domain.model.ExternalDisplayMode
 import me.magnum.melonds.domain.model.FirmwareConfiguration
@@ -105,6 +108,7 @@ class SharedPreferencesSettingsRepository(
         private const val KEY_EXTERNAL_DISPLAY_MODE = "external_display_mode"
         private const val KEY_SCREEN_GAP = "screen_gap"
         private const val KEY_DUAL_SCREEN_PRESET = "dual_screen_preset"
+        private const val KEY_FOLDABLE_LAYOUT = "foldable_layout_settings"
         private const val KEY_SAME_SCREEN_SIZE = "same_screen_size"
         private const val KEY_DUAL_SCREEN_INTEGER_SCALE = "dual_screen_integer_scale"
         private const val KEY_DUAL_SCREEN_INTERNAL_FILL = "dual_screen_internal_fill_height"
@@ -1392,6 +1396,35 @@ class SharedPreferencesSettingsRepository(
         preferences.edit { putString(KEY_SCREEN_GAP, gap.name.lowercase()) }
     }
 
+    override fun getFoldableLayoutSettings(): FoldableLayoutSettings = synchronized(preferences) {
+        val stored = preferences.getString(KEY_FOLDABLE_LAYOUT, null)
+        if (stored == null) {
+            val migrated = FoldableLayoutSettings(
+                preset = getDualScreenPreset(),
+                sameSize = isSameScreenSizeEnabled(),
+                integerScale = isDualScreenIntegerScaleEnabled(),
+                keepAspectRatio = isExternalDisplayKeepAspectRationEnabled(),
+                firstFillHeight = isDualScreenInternalFillHeightEnabled(),
+                firstFillWidth = isDualScreenInternalFillWidthEnabled(),
+                secondFillHeight = isDualScreenExternalFillHeightEnabled(),
+                secondFillWidth = isDualScreenExternalFillWidthEnabled(),
+                firstAlignment = getDualScreenInternalVerticalAlignmentOverride(),
+                secondAlignment = getDualScreenExternalVerticalAlignmentOverride(),
+            )
+            setFoldableLayoutSettings(migrated)
+            migrated
+        } else {
+            runCatching { json.decodeFromString<FoldableLayoutSettings>(stored) }.getOrElse { Log.w(TAG, "Invalid foldable layout settings", it); FoldableLayoutSettings() }
+        }
+    }
+
+    override fun observeFoldableLayoutSettings(): Flow<FoldableLayoutSettings> =
+        getOrCreatePreferenceSharedFlow(KEY_FOLDABLE_LAYOUT) { getFoldableLayoutSettings() }
+
+    override fun setFoldableLayoutSettings(settings: FoldableLayoutSettings) = synchronized(preferences) {
+        preferences.edit { putString(KEY_FOLDABLE_LAYOUT, json.encodeToString(settings)) }
+    }
+
     override fun getDualScreenPreset(): DualScreenPreset {
         return getEnumPreference(KEY_DUAL_SCREEN_PRESET, DualScreenPreset.OFF)
     }
@@ -1821,6 +1854,7 @@ class SharedPreferencesSettingsRepository(
     }
 
     override fun setDualScreenPreset(preset: DualScreenPreset) {
+        getFoldableLayoutSettings()
         preferences.edit {
             putString(KEY_DUAL_SCREEN_PRESET, preset.name.lowercase())
         }

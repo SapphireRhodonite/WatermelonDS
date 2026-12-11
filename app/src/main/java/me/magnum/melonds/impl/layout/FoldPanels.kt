@@ -104,6 +104,8 @@ internal data class FoldPanels(
         }
     }
 
+    fun fitLcd(rect: Rect, area: Rect): Rect = rect.fitInside(area)
+
     private fun Rect.fitInside(area: Rect): Rect {
         val scale = minOf(1f, area.width.toFloat() / width, area.height.toFloat() / height)
         val w = (width * scale).roundToInt().coerceIn(1, area.width)
@@ -120,12 +122,14 @@ internal data class FoldPanels(
         if (!hasBothScreens && config.preset == DualScreenPreset.OFF) return null
 
         val sameDimensions = if (matchSize) {
-            computeAspectRatioDimensions(minOf(first.width, second.width), minOf(first.height, second.height))
+            val width = minOf(first.width, second.width)
+            val height = minOf(first.height, second.height)
+            if (config.keepAspectRatio) computeAspectRatioDimensions(width, height) else width to height
         } else null
         val canFill = config.integerScale || config.keepAspectRatio
         fun fit(area: Rect, original: Rect?, fillHeight: Boolean, fillWidth: Boolean, override: ScreenAlignment?, presetAlignment: ScreenAlignment): Rect {
-            if (original != null && !matchSize && (config.preset == DualScreenPreset.OFF ||
-                        config.keepAspectRatio && !config.integerScale && !fillHeight && !fillWidth && override == null)) return original
+            if (original != null && !matchSize && config.keepAspectRatio && (config.preset == DualScreenPreset.OFF ||
+                        !config.integerScale && !fillHeight && !fillWidth && override == null)) return original
             val alignment = override ?: if (config.preset == DualScreenPreset.OFF) ScreenAlignment.CENTER else presetAlignment
             if (sameDimensions != null) {
                 val (width, height) = sameDimensions

@@ -11,4 +11,7 @@ interface LayoutsRepository {
     fun getGlobalLayoutPlaceholder(): LayoutConfiguration
     fun observeLayout(id: UUID): Flow<LayoutConfiguration>
     suspend fun saveLayout(layout: LayoutConfiguration)
+    suspend fun restoreDeletedLayout(layout: LayoutConfiguration)
+    suspend fun exportLayouts(): String
+    suspend fun importLayouts(json: String)
 }

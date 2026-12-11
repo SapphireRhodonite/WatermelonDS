@@ -792,6 +792,13 @@ class LayoutEditorManagerView(
         }
     }
 
+    fun requestLayoutName(onNamed: () -> Unit) {
+        showLayoutNameInputDialog(viewModel.getCurrentLayoutName().orEmpty()) {
+            viewModel.setCurrentLayoutName(it)
+            onNamed()
+        }
+    }
+
     private fun showLayoutNameInputDialog(initialName: String, onConfirm: (String) -> Unit) {
         nameInputDialogState.show(
             initialText = initialName,

@@ -7,6 +7,7 @@ import android.os.Vibrator
 import androidx.core.content.getSystemService
 import com.google.gson.Gson
 import com.squareup.picasso.Picasso
+import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -70,8 +71,8 @@ object MelonModule {
 
     @Provides
     @Singleton
-    fun provideSettingsBackupManager(@ApplicationContext context: Context, sharedPreferences: SharedPreferences, database: MelonDatabase): SettingsBackupManager {
-        return SettingsBackupManager(context, sharedPreferences, database)
+    fun provideSettingsBackupManager(@ApplicationContext context: Context, sharedPreferences: SharedPreferences, database: MelonDatabase, layoutsRepository: Lazy<LayoutsRepository>): SettingsBackupManager {
+        return SettingsBackupManager(context, sharedPreferences, database, layoutsRepository)
     }
 
     @Provides

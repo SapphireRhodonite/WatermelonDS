@@ -2,6 +2,9 @@ package me.magnum.melonds.ui.settings.fragments
 
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceFragmentCompat
 import dagger.hilt.android.AndroidEntryPoint
@@ -49,9 +52,14 @@ class SaveFilesPreferencesFragment : BasePreferenceFragment(), PreferenceFragmen
             .setTitle(R.string.settings_mirror_detected_title)
             .setMessage(R.string.settings_mirror_detected_message)
             .setPositiveButton(R.string.settings_mirror_restore) { _, _ ->
-                settingsBackupManager.restoreMirrorFrom(uri)
-                persistDirectory()
-                settingsBackupManager.requestMirrorWrite()
+                viewLifecycleOwner.lifecycleScope.launch {
+                    if (!settingsBackupManager.restoreMirrorFrom(uri)) {
+                        Toast.makeText(requireContext(), R.string.settings_restore_error, Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    persistDirectory()
+                    settingsBackupManager.requestMirrorWrite()
+                }
             }
             .setNegativeButton(R.string.settings_mirror_ignore) { _, _ ->
                 persistDirectory()

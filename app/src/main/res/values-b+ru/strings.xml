@@ -636,4 +636,15 @@
     <string name="video_vulkan_driver_import_other_gpu">Установите ZIP с драйвером Vulkan для вашего графического процессора. Если драйвер не удастся открыть, эмулятор использует системный драйвер.</string>
     <string name="hint_search_cheats">Найти чит-коды</string>
     <string name="no_cheats_found_from_search">Подходящих чит-кодов нет</string>
+    <string name="foldable_layout_title">Расположение на складном экране</string>
+    <string name="foldable_layout_summary">Разместите оба экрана DS на складном дисплее. Первая область находится сверху или слева.</string>
+    <string name="foldable_layout_first_top">Первая область: верхний экран</string>
+    <string name="foldable_layout_first_bottom">Первая область: нижний экран</string>
+    <string name="foldable_layout_first_region">Первая область</string>
+    <string name="foldable_layout_second_region">Вторая область</string>
+    <string name="foldable_layout_alignment_summary">Первая: %1$s • Вторая: %2$s</string>
+    <string name="foldable_layout_alignment_defaults">По умолчанию — первая: %1$s • вторая: %2$s</string>
+    <string name="screens_settings_title">Экраны</string>
+    <string name="screens_settings_summary">Макеты, экран и настройки видео</string>
+    <string name="screens_appearance_title">Внешний вид</string>
 </resources>

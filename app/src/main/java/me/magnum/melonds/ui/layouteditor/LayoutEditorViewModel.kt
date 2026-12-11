@@ -150,7 +150,7 @@ class LayoutEditorViewModel @Inject constructor(
         return settingsRepository.shouldIgnoreDisplayCutoutInLayouts()
     }
 
-    fun setScreenFolds(folds: List<ScreenFold>) {
+    internal fun setScreenFolds(folds: me.magnum.melonds.impl.layout.FoldWindow) {
         uiLayoutProvider.updateFolds(folds)
     }
 
@@ -192,25 +192,12 @@ class LayoutEditorViewModel @Inject constructor(
         }
     }
 
-    fun saveCurrentLayout() {
-        _currentLayoutConfiguration.value?.let {
-            viewModelScope.launch {
-                layoutsRepository.saveLayout(it)
-            }
-        }
-    }
-
-    fun saveCurrentLayoutAsNew() {
-        _currentLayoutConfiguration.value?.let { currentLayoutConfiguration ->
-            viewModelScope.launch {
-                layoutsRepository.saveLayout(
-                    currentLayoutConfiguration.copy(
-                        id = null,
-                        type = LayoutConfiguration.LayoutType.CUSTOM,
-                    )
-                )
-            }
-        }
+    suspend fun saveCurrentLayout(copy: Boolean): Boolean {
+        val layout = _currentLayoutConfiguration.value ?: return false
+        val variant = currentLayoutVariant ?: return false
+        val scoped = layout.forEditorSave(variant, copy) ?: return false
+        layoutsRepository.saveLayout(scoped)
+        return true
     }
 
     fun revertLayoutChanges() {
@@ -236,6 +223,7 @@ class LayoutEditorViewModel @Inject constructor(
         val currentVariant = currentLayoutVariant ?: return
 
         _currentLayoutConfiguration.update {
+            if (it != null && it.id != null && !it.isAvailableIn(LayoutConfiguration.LayoutPanelMode.forVariant(currentVariant))) return@update it
             it?.copy(
                 layoutVariants = it.layoutVariants.toMutableMap().apply {
                     val currentLayout = this[currentVariant]

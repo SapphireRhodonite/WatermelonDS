@@ -35,8 +35,8 @@
 
     <Preference
             android:key="settings_home_video"
-            android:title="@string/category_video"
-            android:summary="@string/category_video_summary"
+            android:title="@string/screens_settings_title"
+            android:summary="@string/screens_settings_summary"
             app:icon="@drawable/ic_video"
             android:layout="@layout/preference_main_card"
             android:fragment="me.magnum.melonds.ui.settings.fragments.VideoPreferencesFragment" />

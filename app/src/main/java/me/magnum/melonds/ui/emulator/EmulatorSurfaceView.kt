@@ -99,6 +99,8 @@ class EmulatorSurfaceView(context: Context, attrs: AttributeSet? = null) : Surfa
         val listener: SurfaceLifecycleListener?
         synchronized(surfaceLock) {
             surface = null
+            surfaceWidth = 0
+            surfaceHeight = 0
             listener = surfaceLifecycleListener
         }
         listener?.onSurfaceDestroyed(this)

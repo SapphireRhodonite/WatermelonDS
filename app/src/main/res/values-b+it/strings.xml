@@ -514,4 +514,15 @@
     <string name="video_vulkan_driver_import_other_gpu">Installa un archivio ZIP con un driver Vulkan per la tua GPU. Se il driver non si apre, viene usato quello di sistema.</string>
     <string name="hint_search_cheats">Cerca trucchi</string>
     <string name="no_cheats_found_from_search">Nessun trucco corrispondente</string>
+    <string name="foldable_layout_title">Disposizione schermo pieghevole</string>
+    <string name="foldable_layout_summary">Disponi i due schermi DS nello schermo pieghevole. La prima area è in alto o a sinistra.</string>
+    <string name="foldable_layout_first_top">Prima area: schermo superiore</string>
+    <string name="foldable_layout_first_bottom">Prima area: schermo inferiore</string>
+    <string name="foldable_layout_first_region">Prima area</string>
+    <string name="foldable_layout_second_region">Seconda area</string>
+    <string name="foldable_layout_alignment_summary">Prima: %1$s • Seconda: %2$s</string>
+    <string name="foldable_layout_alignment_defaults">Predefiniti — Prima: %1$s • Seconda: %2$s</string>
+    <string name="screens_settings_title">Schermi</string>
+    <string name="screens_settings_summary">Layout, schermo e impostazioni video</string>
+    <string name="screens_appearance_title">Aspetto</string>
 </resources>

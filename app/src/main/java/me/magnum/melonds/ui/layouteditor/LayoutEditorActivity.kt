@@ -9,6 +9,7 @@ import android.os.Handler
 import android.view.Display
 import android.view.KeyEvent
 import android.widget.RelativeLayout
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -24,10 +25,14 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.squareup.picasso.Picasso
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.magnum.melonds.R
+import me.magnum.melonds.domain.model.ExternalDisplayMode
+import me.magnum.melonds.domain.model.layout.DuplicateLayoutNameException
+import me.magnum.melonds.domain.repositories.SettingsRepository
 import me.magnum.melonds.domain.model.layout.Insets
-import me.magnum.melonds.impl.layout.observeSeparatingFolds
+import me.magnum.melonds.impl.layout.observeFoldWindow
 import me.magnum.melonds.domain.model.ui.Orientation
 import me.magnum.melonds.extensions.insetsControllerCompat
 import me.magnum.melonds.extensions.setLayoutOrientation
@@ -45,6 +50,7 @@ class LayoutEditorActivity : AppCompatActivity() {
     companion object {
         const val KEY_LAYOUT_ID = "layout_id"
         const val KEY_IS_EXTERNAL = "is_external"
+        const val KEY_PREVIEW_TOKEN = "temporary_lcd_preview_token"
     }
 
     enum class MenuOption(@field:StringRes val stringRes: Int) {
@@ -61,6 +67,9 @@ class LayoutEditorActivity : AppCompatActivity() {
     lateinit var screenUnitsConverter: ScreenUnitsConverter
     @Inject
     lateinit var secondaryDisplaySelector: SecondaryDisplaySelector
+    @Inject lateinit var settingsRepository: SettingsRepository
+    @Inject lateinit var previewStore: LayoutEditorPreviewStore
+    private val previewFrame by lazy { previewStore.get(intent.getStringExtra(KEY_PREVIEW_TOKEN)) }
     @Inject
     lateinit var deviceLayoutDisplayMapper: DeviceLayoutDisplayMapper
     @Inject
@@ -85,6 +94,7 @@ class LayoutEditorActivity : AppCompatActivity() {
 
     private var externalLayoutEditorPresentation: ExternalLayoutEditorPresentation? = null
     private var savedExternalEditorState: ScreenEditorState? = null
+    private var savingLayout = false
 
     private val mainScreenBackgroundPickerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) {
@@ -147,6 +157,7 @@ class LayoutEditorActivity : AppCompatActivity() {
         }
         layoutEditorManager = LayoutEditorManagerView(LayoutTarget.MAIN_SCREEN, picasso, null, this).apply {
             listener = layoutEditorManagerListener
+            layoutEditorView.setLayoutComponentViewBuilderFactory(EditorLayoutComponentViewBuilderFactory(previewFrame))
         }
         container.addView(layoutEditorManager, RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT)
         setContentView(container)
@@ -223,7 +234,7 @@ class LayoutEditorActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                observeSeparatingFolds(layoutEditorManager).collect { folds ->
+                observeFoldWindow(layoutEditorManager, settingsRepository, secondaryDisplaySelector).collect { folds ->
                     storeLayoutChanges()
                     viewModel.setScreenFolds(folds)
                 }
@@ -267,6 +278,7 @@ class LayoutEditorActivity : AppCompatActivity() {
     private fun updateDisplays() {
         val currentDisplay = ContextCompat.getDisplayOrDefault(this)
         val secondaryDisplay = secondaryDisplaySelector.getSecondaryDisplay(this)
+            .takeIf { settingsRepository.getExternalDisplayMode() == ExternalDisplayMode.MELON_DUAL_DS }
 
         val displays = deviceLayoutDisplayMapper.mapDisplaysToLayoutDisplays(currentDisplay, secondaryDisplay)
         viewModel.setConnectedDisplays(displays)
@@ -284,6 +296,7 @@ class LayoutEditorActivity : AppCompatActivity() {
 
         if (secondaryDisplay != null) {
             externalLayoutEditorPresentation = ExternalLayoutEditorPresentation(picasso, this, secondaryDisplay, layoutEditorManagerListener, savedExternalEditorState).apply {
+                layoutEditorManager.layoutEditorView.setLayoutComponentViewBuilderFactory(EditorLayoutComponentViewBuilderFactory(previewFrame))
                 setOnShowListener {
                     val currentConfiguration = viewModel.currentLayout.value
                     if (currentConfiguration != null) {
@@ -318,16 +331,28 @@ class LayoutEditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveLayoutAndExit() {
-        storeLayoutChanges()
-        viewModel.saveCurrentLayout()
-        finish()
-    }
+    private fun saveLayoutAndExit() = saveLayout(copy = false)
 
-    private fun saveLayoutAsNewAndExit() {
+    private fun saveLayoutAsNewAndExit() = saveLayout(copy = true)
+
+    private fun saveLayout(copy: Boolean) {
+        if (savingLayout) return
         storeLayoutChanges()
-        viewModel.saveCurrentLayoutAsNew()
-        finish()
+        savingLayout = true
+        lifecycleScope.launch {
+            try {
+                if (viewModel.saveCurrentLayout(copy)) finish()
+            } catch (_: DuplicateLayoutNameException) {
+                Toast.makeText(this@LayoutEditorActivity, R.string.duplicate_layout_name, Toast.LENGTH_LONG).show()
+                layoutEditorManager.requestLayoutName { saveLayout(copy) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(this@LayoutEditorActivity, R.string.layout_save_error, Toast.LENGTH_LONG).show()
+            } finally {
+                savingLayout = false
+            }
+        }
     }
 
     override fun onStop() {

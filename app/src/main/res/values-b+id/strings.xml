@@ -632,4 +632,15 @@
     <string name="video_vulkan_driver_import_other_gpu">Pasang ZIP driver Vulkan yang sesuai dengan GPU Anda. Jika driver tidak dapat dibuka, emulator akan menggunakan driver sistem.</string>
     <string name="hint_search_cheats">Cari kode cheat</string>
     <string name="no_cheats_found_from_search">Tidak ada kode cheat yang cocok</string>
+    <string name="foldable_layout_title">Tata letak layar lipat</string>
+    <string name="foldable_layout_summary">Atur kedua layar DS dalam layar lipat. Area pertama berada di atas atau di kiri.</string>
+    <string name="foldable_layout_first_top">Area pertama: layar atas</string>
+    <string name="foldable_layout_first_bottom">Area pertama: layar bawah</string>
+    <string name="foldable_layout_first_region">Area pertama</string>
+    <string name="foldable_layout_second_region">Area kedua</string>
+    <string name="foldable_layout_alignment_summary">Pertama: %1$s • Kedua: %2$s</string>
+    <string name="foldable_layout_alignment_defaults">Bawaan — Pertama: %1$s • Kedua: %2$s</string>
+    <string name="screens_settings_title">Layar</string>
+    <string name="screens_settings_summary">Tata letak, tampilan, dan pengaturan video</string>
+    <string name="screens_appearance_title">Tampilan</string>
 </resources>

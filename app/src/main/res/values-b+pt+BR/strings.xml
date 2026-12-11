@@ -394,4 +394,15 @@
     <string name="video_vulkan_driver_import_other_gpu">Instale um ZIP com um driver Vulkan compatível com sua GPU. Se o driver não puder ser aberto, o emulador usará o driver do sistema.</string>
     <string name="hint_search_cheats">Pesquisar códigos de trapaça</string>
     <string name="no_cheats_found_from_search">Nenhum código correspondente</string>
+    <string name="foldable_layout_title">Layout da tela dobrável</string>
+    <string name="foldable_layout_summary">Organize as duas telas do DS na tela dobrável. A primeira região fica acima ou à esquerda.</string>
+    <string name="foldable_layout_first_top">Primeira região: tela superior</string>
+    <string name="foldable_layout_first_bottom">Primeira região: tela inferior</string>
+    <string name="foldable_layout_first_region">Primeira região</string>
+    <string name="foldable_layout_second_region">Segunda região</string>
+    <string name="foldable_layout_alignment_summary">Primeira: %1$s • Segunda: %2$s</string>
+    <string name="foldable_layout_alignment_defaults">Padrão — Primeira: %1$s • Segunda: %2$s</string>
+    <string name="screens_settings_title">Telas</string>
+    <string name="screens_settings_summary">Layouts, tela e configurações de vídeo</string>
+    <string name="screens_appearance_title">Aparência</string>
 </resources>

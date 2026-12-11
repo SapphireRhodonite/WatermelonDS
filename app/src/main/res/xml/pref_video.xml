@@ -3,6 +3,47 @@
         xmlns:android="http://schemas.android.com/apk/res/android"
         xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <PreferenceCategory android:title="@string/layouts" app:iconSpaceReserved="false">
+        <me.magnum.melonds.ui.settings.preferences.InGameLockedPreference
+            android:key="input_layouts"
+            android:title="@string/layouts"
+            android:summary="@string/layouts_summary"
+            app:iconSpaceReserved="false" />
+        <Preference android:key="screens_import" android:title="@string/panel_import"
+            android:summary="layouts.json" app:iconSpaceReserved="false" />
+        <Preference android:key="screens_export" android:title="@string/panel_export"
+            android:summary="layouts.json" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+            android:key="screens_appearance"
+            android:title="@string/screens_appearance_title"
+            app:iconSpaceReserved="false">
+
+        <Preference
+                android:key="dual_screen_presets"
+                android:title="@string/screen_presets_title"
+                app:iconSpaceReserved="false" />
+
+        <ListPreference
+                android:key="external_display_mode"
+                android:title="@string/screen_presets_second_display"
+                android:summary="%s"
+                app:iconSpaceReserved="false"
+                android:entries="@array/external_display_mode_options"
+                android:entryValues="@array/external_display_mode_values"
+                android:defaultValue="melon_dual_ds" />
+
+        <me.magnum.melonds.ui.settings.preferences.InGameLockedListPreference
+                android:key="video_filtering"
+                android:title="@string/screen_presets_image_filter"
+                android:summary="%s"
+                app:iconSpaceReserved="false"
+                android:entries="@array/video_filtering_options"
+                android:entryValues="@array/video_filtering_values"
+                android:defaultValue="none"/>
+    </PreferenceCategory>
+
     <me.magnum.melonds.ui.settings.preferences.InGameLockedListPreference
             android:key="video_renderer"
             android:title="@string/renderer"
@@ -28,14 +69,6 @@
             app:iconSpaceReserved="false"
             android:defaultValue="true" />
 
-    <me.magnum.melonds.ui.settings.preferences.InGameLockedListPreference
-            android:key="video_filtering"
-            android:title="@string/filter"
-            android:summary="%s"
-            app:iconSpaceReserved="false"
-            android:entries="@array/video_filtering_options"
-            android:entryValues="@array/video_filtering_values"
-            android:defaultValue="none"/>
 
     <Preference
             android:key="video_dslite_preset"
@@ -101,20 +134,6 @@
                 android:defaultValue="false" />
 
     </PreferenceScreen>
-
-    <Preference
-            android:key="dual_screen_presets"
-            android:title="@string/dual_screen_presets_settings_title"
-            app:iconSpaceReserved="false" />
-
-    <ListPreference
-            android:key="external_display_mode"
-            android:title="@string/external_display_mode"
-            android:summary="%s"
-            app:iconSpaceReserved="false"
-            android:entries="@array/external_display_mode_options"
-            android:entryValues="@array/external_display_mode_values"
-            android:defaultValue="melon_dual_ds" />
 
     <ListPreference
             android:key="fps_counter_position"

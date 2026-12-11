@@ -108,6 +108,9 @@ interface SettingsRepository {
 
     fun getScreenGap(): ScreenGap
     fun setScreenGap(gap: ScreenGap)
+    fun getFoldableLayoutSettings(): FoldableLayoutSettings
+    fun observeFoldableLayoutSettings(): Flow<FoldableLayoutSettings>
+    fun setFoldableLayoutSettings(settings: FoldableLayoutSettings)
     fun getDualScreenPreset(): DualScreenPreset
     fun observeDualScreenPreset(): Flow<DualScreenPreset>
     fun isSameScreenSizeEnabled(): Boolean

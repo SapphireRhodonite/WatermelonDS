@@ -14,6 +14,7 @@ data class UILayoutVariantDto(
     val folds: List<ScreenFoldDto>,
     @SerializedName("displays")
     val displays: LayoutDisplayPairDto,
+    @SerializedName("foldInterior") val foldInterior: Boolean? = null,
 ) {
 
     fun toModel(): UILayoutVariant {
@@ -25,6 +26,7 @@ data class UILayoutVariantDto(
                 it.toModel()
             },
             displays.toModel(),
+            foldInterior == true,
         )
     }
 
@@ -38,6 +40,7 @@ data class UILayoutVariantDto(
                     ScreenFoldDto.fromModel(it)
                 },
                 LayoutDisplayPairDto.fromModel(uiLayoutVariant.displays),
+                true.takeIf { uiLayoutVariant.foldInterior },
             )
         }
     }

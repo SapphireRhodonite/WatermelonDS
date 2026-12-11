@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.magnum.melonds.R
+import me.magnum.melonds.domain.model.layout.DuplicateLayoutNameException
 import me.magnum.melonds.common.DirectoryAccessValidator
 import me.magnum.melonds.common.UriPermissionManager
 import me.magnum.melonds.domain.repositories.SettingsRepository
@@ -95,9 +96,10 @@ class SystemPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentTi
                                 .show()
                         }
                     }
-                    .onFailure {
+                    .onFailure { failure ->
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(requireContext(), R.string.internal_layout_restore_error, Toast.LENGTH_SHORT).show()
+                            val message = if (failure is DuplicateLayoutNameException) R.string.duplicate_layout_name else R.string.internal_layout_restore_error
+                            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
                         }
                     }
             }
@@ -116,9 +118,10 @@ class SystemPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentTi
                                 .show()
                         }
                     }
-                    .onFailure {
+                    .onFailure { failure ->
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(requireContext(), R.string.external_layout_restore_error, Toast.LENGTH_SHORT).show()
+                            val message = if (failure is DuplicateLayoutNameException) R.string.duplicate_layout_name else R.string.external_layout_restore_error
+                            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
                         }
                     }
             }
@@ -232,9 +235,14 @@ class SystemPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentTi
             .setTitle(R.string.settings_mirror_detected_title)
             .setMessage(R.string.settings_mirror_detected_message)
             .setPositiveButton(R.string.settings_mirror_restore) { _, _ ->
-                setMirrorEnabled(mirrorPreference)
-                settingsBackupManager.restoreMirrorFrom(mirrorDirectory)
-                settingsBackupManager.requestMirrorWrite()
+                viewLifecycleOwner.lifecycleScope.launch {
+                    if (!settingsBackupManager.restoreMirrorFrom(mirrorDirectory)) {
+                        Toast.makeText(requireContext(), R.string.settings_restore_error, Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    setMirrorEnabled(mirrorPreference)
+                    settingsBackupManager.requestMirrorWrite()
+                }
             }
             .setNegativeButton(R.string.settings_mirror_ignore) { _, _ ->
                 setMirrorEnabled(mirrorPreference)

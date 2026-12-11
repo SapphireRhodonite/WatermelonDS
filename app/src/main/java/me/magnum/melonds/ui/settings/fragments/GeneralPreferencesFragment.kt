@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.magnum.melonds.R
+import me.magnum.melonds.domain.model.layout.DuplicateLayoutNameException
 import me.magnum.melonds.common.DirectoryAccessValidator
 import me.magnum.melonds.common.UriPermissionManager
 import me.magnum.melonds.extensions.isSustainedPerformanceModeAvailable
@@ -74,9 +75,10 @@ class GeneralPreferencesFragment : BasePreferenceFragment(), PreferenceFragmentT
                                 .show()
                         }
                     }
-                    .onFailure {
+                    .onFailure { failure ->
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(requireContext(), R.string.settings_restore_error, Toast.LENGTH_SHORT).show()
+                            val message = if (failure is DuplicateLayoutNameException) R.string.duplicate_layout_name else R.string.settings_restore_error
+                            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
                         }
                     }
             }

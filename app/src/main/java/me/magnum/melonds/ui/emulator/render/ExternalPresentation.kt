@@ -53,6 +53,7 @@ class ExternalPresentation(
 
 
     val layoutView = RuntimeLayoutView(context)
+    private val pausedScreens = PausedScreens(context).apply { isVisible = false }
     private val container = FrameLayout(context)
     private val pauseOverlay = View(context)
     private val infoOverlayContent = androidx.compose.runtime.mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
@@ -80,6 +81,7 @@ class ExternalPresentation(
         surfaceView.updateRendererConfiguration(currentRendererConfiguration)
 
         container.addView(surfaceView)
+        container.addView(pausedScreens)
         container.addView(layoutView)
         container.addView(pauseOverlay)
         container.addView(infoOverlayView)
@@ -190,6 +192,20 @@ class ExternalPresentation(
         val bottomHeight = max(1, rect.height - topHeight)
         return me.magnum.melonds.domain.model.Rect(rect.x, rect.y, rect.width, topHeight) to
                 me.magnum.melonds.domain.model.Rect(rect.x, rect.y + topHeight, rect.width, bottomHeight)
+    }
+
+    internal fun preview(frame: Pair<android.graphics.Bitmap?, android.graphics.Bitmap?>?) {
+        with(resolveScreenPresentationAreas()) {
+            pausedScreens.present(frame, topScreenRect, bottomScreenRect, topAlpha, bottomAlpha, topOnTop,
+                hybridTopScreenRect, hybridBottomScreenRect, hybridAlpha, hybridOnTop)
+        }
+    }
+
+    internal fun layoutPreviewSources(): Pair<LayoutPreviewSource?, LayoutPreviewSource?> {
+        val areas = resolveScreenPresentationAreas()
+        val top = areas.topScreenRect ?: areas.hybridTopScreenRect
+        val bottom = areas.bottomScreenRect ?: areas.hybridBottomScreenRect
+        return top?.let { LayoutPreviewSource(surfaceView, it) } to bottom?.let { LayoutPreviewSource(surfaceView, it) }
     }
 
     fun setTouchScreenSystemGestureExclusionEnabled(enabled: Boolean) {

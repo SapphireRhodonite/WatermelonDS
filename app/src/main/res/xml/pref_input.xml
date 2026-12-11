@@ -9,11 +9,6 @@
             android:summary="@string/key_mapping_summary"
             app:iconSpaceReserved="false" />
 
-    <me.magnum.melonds.ui.settings.preferences.InGameLockedPreference
-        android:key="input_layouts"
-        android:title="@string/layouts"
-        android:summary="@string/layouts_summary"
-        app:iconSpaceReserved="false" />
 
     <MultiSelectListPreference
         android:key="input_cycle_layout_ids"

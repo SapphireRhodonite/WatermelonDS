@@ -1172,4 +1172,15 @@
     <string name="video_vulkan_driver_import_other_gpu">请安装适用于当前 GPU 的 Vulkan 驱动 ZIP。如果无法打开驱动，模拟器将使用系统驱动。</string>
     <string name="hint_search_cheats">搜索金手指</string>
     <string name="no_cheats_found_from_search">没有匹配的金手指</string>
+    <string name="foldable_layout_title">折叠屏布局</string>
+    <string name="foldable_layout_summary">在折叠屏中排列两个 DS 屏幕。第一区域位于上方或左侧。</string>
+    <string name="foldable_layout_first_top">第一区域：上屏</string>
+    <string name="foldable_layout_first_bottom">第一区域：下屏</string>
+    <string name="foldable_layout_first_region">第一区域</string>
+    <string name="foldable_layout_second_region">第二区域</string>
+    <string name="foldable_layout_alignment_summary">第一：%1$s • 第二：%2$s</string>
+    <string name="foldable_layout_alignment_defaults">默认 — 第一：%1$s • 第二：%2$s</string>
+    <string name="screens_settings_title">屏幕</string>
+    <string name="screens_settings_summary">布局、显示和视频设置</string>
+    <string name="screens_appearance_title">外观</string>
 </resources>

@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -73,6 +74,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -94,7 +97,8 @@ import me.magnum.melonds.domain.model.VideoRenderer
 import me.magnum.melonds.domain.model.retroachievements.RaPendingCounts
 import me.magnum.melonds.domain.model.layout.Insets
 import me.magnum.melonds.domain.model.layout.LayoutComponent
-import me.magnum.melonds.impl.layout.observeSeparatingFolds
+import me.magnum.melonds.impl.layout.observeFoldWindow
+import me.magnum.melonds.impl.layout.availableDualScreenPreset
 import me.magnum.melonds.domain.model.rom.Rom
 import me.magnum.melonds.domain.model.rom.config.RuntimeMicSource
 import me.magnum.melonds.domain.model.ui.Orientation
@@ -162,6 +166,11 @@ import me.magnum.melonds.ui.emulator.ui.DualScreenPresetsDialog
 import me.magnum.melonds.ui.emulator.ui.PendingSubmissionsDialog
 import me.magnum.melonds.ui.inputsetup.InputSetupActivity
 import me.magnum.melonds.ui.layouts.LayoutSelectorActivity
+import me.magnum.melonds.ui.layouteditor.LayoutEditorActivity
+import me.magnum.melonds.ui.layouteditor.LayoutEditorPreviewStore
+import me.magnum.melonds.ui.emulator.render.LayoutPreviewSource
+import me.magnum.melonds.ui.emulator.render.capturePausedLcd
+import me.magnum.melonds.domain.model.layout.LayoutConfiguration
 import me.magnum.melonds.ui.layouteditor.model.LayoutTarget
 import me.magnum.melonds.ui.settings.SettingsActivity
 import me.magnum.melonds.ui.theme.MelonTheme
@@ -248,7 +257,13 @@ open class EmulatorActivity : AppCompatActivity() {
     @Inject
     lateinit var boxArtRepository: me.magnum.melonds.ui.romlist.boxart.BoxArtRepository
 
+    private val hasUsableSecondaryDisplay = mutableStateOf(false)
+    private var dualPresetPriorSwap: Boolean? = null
     private var presentation: ExternalPresentation? = null
+        set(value) {
+            field = value
+            hasUsableSecondaryDisplay.value = value != null
+        }
     private var gameDisplayOwner: Any? = null
     private var phantomPlayerResumed = false
 
@@ -417,6 +432,33 @@ open class EmulatorActivity : AppCompatActivity() {
         }
         onReturnedFromRomSettingsActivity()
     }
+    @Inject lateinit var layoutEditorPreviewStore: LayoutEditorPreviewStore
+    private var layoutEditorPreviewToken: String? = null
+    private var pausedFrame by mutableStateOf<Pair<android.graphics.Bitmap?, android.graphics.Bitmap?>?>(null)
+    private var previewAreas by mutableStateOf<ScreenPresentationAreas?>(null)
+    private var previewJob: kotlinx.coroutines.Job? = null
+
+    private fun updatePausedPreview() {
+        if (pausedFrame == null) return
+        previewAreas = resolveMainScreenPresentationAreas()
+        presentation?.preview(pausedFrame)
+    }
+
+    private fun releasePausedPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        pausedFrame = null
+        previewAreas = null
+        presentation?.preview(null)
+    }
+
+    private var launchingPresetEditor = false
+    private val presetLayoutEditorLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        clearEditorPreview()
+        launchingPresetEditor = false
+        if (showDualScreenPresets.value) requestOverlayHostFocus()
+    }
+
     private val cheatsLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.onCheatsChanged()
         viewModel.resumeEmulator()
@@ -465,6 +507,7 @@ open class EmulatorActivity : AppCompatActivity() {
     private val showAchievementList = mutableStateOf(false)
     private val showPendingSubmissionsDialog = mutableStateOf(false)
     private val showDualScreenPresets = mutableStateOf(false)
+    private val showPresetLayouts = mutableStateOf(false)
     private val pauseMenuState = mutableStateOf<me.magnum.melonds.ui.emulator.model.PauseMenu?>(null)
 
     private val showBootAnimation = mutableStateOf(true)
@@ -527,6 +570,7 @@ open class EmulatorActivity : AppCompatActivity() {
 
     private val activeOverlays = EmulatorOverlayTracker(
         onOverlaysCleared = {
+            releasePausedPreview()
             disableScreenTimeOut()
             presentation?.setPauseOverlayVisibility(false)
             updateJoystickDispatch()
@@ -751,6 +795,18 @@ open class EmulatorActivity : AppCompatActivity() {
                 val rewindWindow = rewindOverlayState.value
 
                 Box(Modifier.fillMaxSize()) {
+                val areas = previewAreas
+                if (areas != null && pausedFrame != null && (showDualScreenPresets.value || pauseMenu != null)) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { me.magnum.melonds.ui.emulator.render.PausedScreens(it) },
+                        modifier = Modifier.fillMaxSize(),
+                    ) { screen ->
+                        with(areas) {
+                            screen.present(pausedFrame, topScreenRect, bottomScreenRect, topAlpha, bottomAlpha, topOnTop,
+                                hybridTopScreenRect, hybridBottomScreenRect, hybridAlpha, hybridOnTop)
+                        }
+                    }
+                }
                 when {
                     rewindWindow != null -> {
                         me.magnum.melonds.ui.emulator.ui.RewindOverlay(
@@ -760,50 +816,63 @@ open class EmulatorActivity : AppCompatActivity() {
                         )
                     }
                     showDualScreenPresets.value -> {
-                        val preset by viewModel.dualScreenPreset.collectAsState()
-                        val keepAspectRatio by viewModel.externalDisplayKeepAspectRatioEnabled.collectAsState()
-                        val sameSize by viewModel.sameScreenSizeEnabled.collectAsState()
-                        val integerScaleEnabled by viewModel.dualScreenIntegerScaleEnabled.collectAsState()
-                        val internalFillHeight by viewModel.dualScreenInternalFillHeightEnabled.collectAsState()
-                        val internalFillWidth by viewModel.dualScreenInternalFillWidthEnabled.collectAsState()
-                        val externalFillHeight by viewModel.dualScreenExternalFillHeightEnabled.collectAsState()
-                        val externalFillWidth by viewModel.dualScreenExternalFillWidthEnabled.collectAsState()
-                        val internalAlignmentOverride by viewModel.dualScreenInternalVerticalAlignmentOverride.collectAsState()
-                        val externalAlignmentOverride by viewModel.dualScreenExternalVerticalAlignmentOverride.collectAsState()
-                        me.magnum.melonds.ui.emulator.ui.ConsolePresetsOverlay(
-                            dualScreenPreset = preset,
-                            onDualScreenPresetSelected = { selectedPreset ->
-                                viewModel.setDualScreenPreset(selectedPreset)
-                                handler.post {
-                                    applyDualScreenPresetSwapState(selectedPreset)
-                                    updateRendererScreenAreas()
-                                    presentation?.updateRendererScreenAreas()
-                                }
-                            },
-                            keepAspectRatio = keepAspectRatio,
-                            onKeepAspectRatioChanged = { enabled -> viewModel.setExternalDisplayKeepAspectRatioEnabled(enabled) },
-                            sameScreenSize = sameSize,
-                            onSameScreenSizeChanged = viewModel::setSameScreenSizeEnabled,
-                            integerScaleEnabled = integerScaleEnabled,
-                            onIntegerScaleChanged = { enabled -> viewModel.setDualScreenIntegerScaleEnabled(enabled) },
-                            internalFillHeight = internalFillHeight,
-                            onInternalFillHeightChanged = { enabled -> viewModel.setDualScreenInternalFillHeightEnabled(enabled) },
-                            internalFillWidth = internalFillWidth,
-                            onInternalFillWidthChanged = { enabled -> viewModel.setDualScreenInternalFillWidthEnabled(enabled) },
-                            externalFillHeight = externalFillHeight,
-                            onExternalFillHeightChanged = { enabled -> viewModel.setDualScreenExternalFillHeightEnabled(enabled) },
-                            externalFillWidth = externalFillWidth,
-                            onExternalFillWidthChanged = { enabled -> viewModel.setDualScreenExternalFillWidthEnabled(enabled) },
-                            internalAlignment = internalAlignmentOverride,
-                            onInternalAlignmentChanged = { alignment -> viewModel.setDualScreenInternalVerticalAlignmentOverride(alignment) },
-                            externalAlignment = externalAlignmentOverride,
-                            onExternalAlignmentChanged = { alignment -> viewModel.setDualScreenExternalVerticalAlignmentOverride(alignment) },
-                            onBack = {
-                                activeOverlays.removeActiveOverlay(EmulatorOverlay.PRESETS_DIALOG)
-                                showDualScreenPresets.value = false
-                                reopenPauseMenu()
-                            },
-                        )
+                        val state by viewModel.emulatorState.collectAsState()
+                        val layouts by viewModel.presetLayouts.collectAsState()
+                        val runtime by viewModel.runtimeLayout.collectAsState()
+                        val single by viewModel.singlePanelPresetState.collectAsState()
+                        val fold by viewModel.foldableLayoutSettings.collectAsState()
+                        val dual by viewModel.dualScreenPreset.collectAsState()
+                        val physical = hasUsableSecondaryDisplay.value
+                        val foldInterior = !physical && runtime?.panelMode == LayoutConfiguration.LayoutPanelMode.FOLD
+                        val active = if (physical) dual != DualScreenPreset.OFF else
+                            (foldInterior && fold.preset != DualScreenPreset.OFF) || single.selection.id >= 0
+                        val rom = (state as? EmulatorState.RunningRom)?.rom
+                        val mode = LayoutConfiguration.LayoutPanelMode.forWindow(physical, foldInterior)
+                        val visibleLayouts = layouts.filter { it.isAvailableIn(mode) }
+                        val id = rom?.config?.layoutId ?: settingsRepository.getSelectedLayoutId()
+                        val selected = id.takeIf { candidate -> visibleLayouts.any { it.id == candidate } } ?: LayoutConfiguration.DEFAULT_ID
+                        val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                        pages.SaveableStateProvider(showPresetLayouts.value.toString()) {
+                            if (showPresetLayouts.value) {
+                                me.magnum.melonds.ui.emulator.ui.LayoutPresetsOverlay(
+                                    layouts = visibleLayouts,
+                                    selectedId = if (active) null else selected,
+                                    onSelect = { id ->
+                                        if (physical) viewModel.setDualScreenPreset(DualScreenPreset.OFF)
+                                        else {
+                                            if (foldInterior) settingsRepository.setFoldableLayoutSettings(fold.copy(preset = DualScreenPreset.OFF))
+                                            viewModel.updateSinglePanelPreset { it.select(me.magnum.melonds.impl.layout.SinglePanelPreset.DISABLED) }
+                                        }
+                                        viewModel.onRunningRomLayoutSelected(id)
+                                    },
+                                    onCreate = { openPausedLayoutEditor(null) },
+                                    onEdit = ::openPausedLayoutEditor,
+                                    onDelete = { layout ->
+                                        lifecycleScope.launch {
+                                            try {
+                                                viewModel.deletePresetLayout(layout)
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                Toast.makeText(this@EmulatorActivity, R.string.layout_save_error, Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    },
+                                    onBack = {
+                                        showPresetLayouts.value = false
+                                        requestOverlayHostFocus()
+                                    },
+                                )
+                            }
+                            else {
+                                me.magnum.melonds.ui.emulator.ui.ScreenPresetsOverlay(
+                                    settingsRepository, viewModel.singlePanelPresetPreference, physical, foldInterior, true,
+                                    selected != LayoutConfiguration.DEFAULT_ID,
+                                    if (rom == null) null else ({ showPresetLayouts.value = true }), ::closeScreenPresetsOverlay,
+                                    onGap = viewModel::setScreenGap,
+                                )
+                            }
+                        }
                     }
                     topConsoleNode != null -> {
                         when (val node = topConsoleNode!!) {
@@ -1196,6 +1265,16 @@ open class EmulatorActivity : AppCompatActivity() {
                         EmulatorUiEvent.ShowDualScreenPresets -> {
                             activeOverlays.addActiveOverlay(EmulatorOverlay.PRESETS_DIALOG)
                             showDualScreenPresets.value = true
+                            if (pausedFrame == null) {
+                                previewJob?.cancel()
+                                previewJob = lifecycleScope.launch {
+                                    val frame = capturePausedLayoutPreview()
+                                    if (showDualScreenPresets.value && frame.first != null && frame.second != null) {
+                                        pausedFrame = frame
+                                        updatePausedPreview()
+                                    }
+                                }
+                            }
                             requestOverlayHostFocus()
                         }
                         EmulatorUiEvent.ShowRendererDebugMenu -> showRendererDebugMenu()
@@ -1350,8 +1429,8 @@ open class EmulatorActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                observeSeparatingFolds(binding.viewLayoutControls, viewModel::setFoldableWindowDensity).collect { folds ->
-                    viewModel.setScreenFolds(folds)
+                observeFoldWindow(binding.viewLayoutControls, settingsRepository, secondaryDisplaySelector).collect { window ->
+                    viewModel.setScreenFolds(window)
                 }
             }
         }
@@ -1652,6 +1731,14 @@ open class EmulatorActivity : AppCompatActivity() {
         viewModel.setConnectedDisplays(displays)
 
         showExternalDisplay(secondaryDisplay.takeIf { PhantomPlayer.current == null || phantomPlayerResumed })
+        if (presentation == null) {
+            val availablePreset = availableDualScreenPreset(viewModel.dualScreenPreset.value, false)
+            if (viewModel.dualScreenPreset.value != availablePreset) {
+                viewModel.setDualScreenPreset(availablePreset)
+                applyDualScreenPresetSwapState(availablePreset)
+            }
+
+        }
         gameDisplayOwner?.let { owner ->
             val occupied = setOfNotNull(currentDisplay.displayId, presentation?.display?.displayId)
             ExternalInfoDisplayController.setGameDisplays(owner, occupied)
@@ -1893,7 +1980,7 @@ open class EmulatorActivity : AppCompatActivity() {
             }
 
             handler.post {
-                applyDualScreenPresetSwapState()
+                applyDualScreenPresetSwapState(layoutConfiguration.externalPreset)
                 updateRendererScreenAreas()
                 presentation?.updateRendererScreenAreas()
                 scheduleStartupPresentationRefreshes()
@@ -1904,10 +1991,21 @@ open class EmulatorActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyDualScreenPresetSwapState(preset: DualScreenPreset = viewModel.dualScreenPreset.value) {
-        if (preset == DualScreenPreset.OFF || presentation == null) {
+    private fun applyDualScreenPresetSwapState(preset: DualScreenPreset) {
+        if (preset == DualScreenPreset.OFF) {
+            dualPresetPriorSwap?.let { priorSwap ->
+                if (binding.viewLayoutControls.areScreensSwapped() != priorSwap) {
+                    binding.viewLayoutControls.swapScreens()
+                }
+                presentation?.layoutView?.let { layoutView ->
+                    if (layoutView.areScreensSwapped() != priorSwap) layoutView.swapScreens()
+                }
+                dualPresetPriorSwap = null
+            }
             return
         }
+        if (presentation == null) return
+        if (dualPresetPriorSwap == null) dualPresetPriorSwap = binding.viewLayoutControls.areScreensSwapped()
 
         val desiredInternalScreen = when (preset) {
             DualScreenPreset.INTERNAL_TOP_EXTERNAL_BOTTOM -> LayoutComponent.TOP_SCREEN
@@ -1941,6 +2039,7 @@ open class EmulatorActivity : AppCompatActivity() {
     }
 
     private fun swapScreen() {
+        dualPresetPriorSwap = dualPresetPriorSwap?.not()
         binding.viewLayoutControls.swapScreens()
         presentation?.swapScreens()
 
@@ -1953,6 +2052,7 @@ open class EmulatorActivity : AppCompatActivity() {
             return
         }
         val areas = resolveMainScreenPresentationAreas()
+        updatePausedPreview()
         updateOpenGlRetroArchFilterConfiguration(currentRuntimeRendererConfiguration)
         mainScreenRenderer.updateScreenAreas(
             areas.topScreenRect,
@@ -2004,8 +2104,8 @@ open class EmulatorActivity : AppCompatActivity() {
         val hybridView = binding.viewLayoutControls.getLayoutComponentView(LayoutComponent.HYBRID_SCREEN)
         val (hybridTopRect, hybridBottomRect) = hybridView?.let { splitHybridScreenRect(it.getRect()) } ?: (null to null)
         return ScreenPresentationAreas(
-            topScreenRect = topView?.getRect(),
-            bottomScreenRect = bottomView?.getRect(),
+            topScreenRect = topView?.let { binding.viewLayoutControls.getPresetRect(topScreen) ?: it.getRect() },
+            bottomScreenRect = bottomView?.let { binding.viewLayoutControls.getPresetRect(bottomScreen) ?: it.getRect() },
             topAlpha = topView?.baseAlpha ?: 1f,
             bottomAlpha = bottomView?.baseAlpha ?: 1f,
             topOnTop = topView?.onTop ?: false,
@@ -2353,6 +2453,7 @@ open class EmulatorActivity : AppCompatActivity() {
         raPendingSyncResultDialog = null
         showAchievementList.value = false
         showPendingSubmissionsDialog.value = false
+        releasePausedPreview()
         showDualScreenPresets.value = false
 
         if (::choreographerFrameRenderer.isInitialized) {
@@ -2403,6 +2504,55 @@ open class EmulatorActivity : AppCompatActivity() {
         } else {
             viewModel.pauseEmulator(true)
         }
+    }
+
+    private fun closeScreenPresetsOverlay() {
+        showDualScreenPresets.value = false
+        showPresetLayouts.value = false
+        reopenPauseMenu()
+        activeOverlays.removeActiveOverlay(EmulatorOverlay.PRESETS_DIALOG)
+        requestOverlayHostFocus()
+    }
+
+    private fun openPausedLayoutEditor(layoutId: UUID?) {
+        if (launchingPresetEditor) return
+        launchingPresetEditor = true
+        lifecycleScope.launch {
+            try {
+                val (topPreview, bottomPreview) = pausedFrame ?: capturePausedLayoutPreview()
+                if (!showDualScreenPresets.value || !showPresetLayouts.value || isFinishing) {
+                    launchingPresetEditor = false
+                    return@launch
+                }
+                clearEditorPreview()
+                layoutEditorPreviewToken = layoutEditorPreviewStore.retain(topPreview, bottomPreview)
+                val intent = Intent(this@EmulatorActivity, LayoutEditorActivity::class.java)
+                    .putExtra(LayoutEditorActivity.KEY_LAYOUT_ID, layoutId?.toString())
+                    .putExtra(LayoutEditorActivity.KEY_PREVIEW_TOKEN, layoutEditorPreviewToken)
+                presetLayoutEditorLauncher.launch(intent)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                clearEditorPreview()
+                launchingPresetEditor = false
+                Toast.makeText(this@EmulatorActivity, R.string.layout_save_error, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private suspend fun capturePausedLayoutPreview() = coroutineScope {
+        val main = resolveMainScreenPresentationAreas()
+        val secondary = presentation?.layoutPreviewSources()
+        val top = (main.topScreenRect ?: main.hybridTopScreenRect)?.let { LayoutPreviewSource(binding.surfaceMain, it) } ?: secondary?.first
+        val bottom = (main.bottomScreenRect ?: main.hybridBottomScreenRect)?.let { LayoutPreviewSource(binding.surfaceMain, it) } ?: secondary?.second
+        val topFrame = async { top?.capturePausedLcd(handler) }
+        val bottomFrame = async { bottom?.capturePausedLcd(handler) }
+        topFrame.await() to bottomFrame.await()
+    }
+
+    private fun clearEditorPreview() {
+        layoutEditorPreviewToken?.let(layoutEditorPreviewStore::release)
+        layoutEditorPreviewToken = null
     }
 
     private fun showPauseMenu(pauseMenu: PauseMenu) {
@@ -4224,6 +4374,7 @@ open class EmulatorActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        clearEditorPreview()
         releaseEmulatorUiResources()
     }
 }

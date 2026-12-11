@@ -10,6 +10,7 @@ data class LayoutConfiguration(
     val useCustomOpacity: Boolean,
     val opacity: Int,
     val layoutVariants: Map<UILayoutVariant, UILayout>,
+    val panelMode: LayoutPanelMode? = null,
 ) {
 
     companion object {
@@ -30,6 +31,38 @@ data class LayoutConfiguration(
 
     // Empty constructor to include defaults that help in migrations
     constructor() : this(null, null, LayoutType.CUSTOM, LayoutOrientation.FOLLOW_SYSTEM, false, 50, emptyMap())
+
+    fun isAvailableIn(mode: LayoutPanelMode): Boolean {
+        if (type == LayoutType.DEFAULT) return true
+        panelMode?.let { return it == mode }
+        return layoutVariants.keys.any { LayoutPanelMode.forVariant(it) == mode } ||
+            (layoutVariants.isEmpty() && mode == LayoutPanelMode.SINGLE)
+    }
+
+    internal fun forEditorSave(variant: UILayoutVariant, asCopy: Boolean): LayoutConfiguration? {
+        val mode = LayoutPanelMode.forVariant(variant)
+        if (id != null && !isAvailableIn(mode)) return null
+        if (id != null && !asCopy) return this
+        return copy(id = null, type = LayoutType.CUSTOM, panelMode = mode,
+            layoutVariants = layoutVariants.filterKeys { LayoutPanelMode.forVariant(it) == mode })
+    }
+
+    enum class LayoutPanelMode {
+        SINGLE, DUAL, FOLD;
+
+        val usesSessionRatio get() = this != SINGLE
+
+        companion object {
+            fun forVariant(variant: UILayoutVariant): LayoutPanelMode =
+                forWindow(variant.displays.secondaryScreenDisplay != null, variant.foldInterior)
+
+            fun forWindow(independent: Boolean, foldInterior: Boolean): LayoutPanelMode = when {
+                independent -> DUAL
+                foldInterior -> FOLD
+                else -> SINGLE
+            }
+        }
+    }
 
     enum class LayoutType {
         DEFAULT,

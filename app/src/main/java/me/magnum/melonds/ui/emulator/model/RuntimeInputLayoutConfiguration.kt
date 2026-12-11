@@ -13,6 +13,10 @@ data class RuntimeInputLayoutConfiguration(
     val layoutOrientation: LayoutConfiguration.LayoutOrientation,
     val layout: UILayout,
     val supportsScreenGap: Boolean,
+    val panelMode: LayoutConfiguration.LayoutPanelMode,
+    val externalPreset: DualScreenPreset,
     val foldOrientation: Orientation?,
     val foldPreset: DualScreenPreset?,
+    val foldableSelection: DualScreenPreset,
+    val swappedSinglePanelLayout: UILayout? = null,
 )
